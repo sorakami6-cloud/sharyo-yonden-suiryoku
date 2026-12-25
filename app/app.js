@@ -36,7 +36,7 @@ const db = initializeFirestore(fbApp, { localCache: persistentLocalCache({ tabMa
 const storage = getStorage(fbApp);
 
 /* ---------- 定数 ---------- */
-const APP_VERSION = "32"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
+const APP_VERSION = "33"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
 const TYPES = ["トラック", "バン", "普通車"];
 const SHOP_NAME = COMPANY.shopName || "整備工場"; // 整備工場の名前。専用ページは shop/
 // 見本か。見本では、サンプルの車も空き表・整備工場の画面に出す（会社用では出さない）
@@ -64,10 +64,23 @@ const S = {
   ready: false, error: "",
 };
 
+/* ---------- みんなの画面か（?minna=1 で1回開くとこの端末に覚える。?minna=0 で元に戻す） ---------- */
+const MINNA = (() => {
+  const u = new URL(location.href), q = u.searchParams.get("minna");
+  let on = q === "1";
+  try {
+    if (q === "1") localStorage.setItem("yonden_minna", "1");
+    if (q === "0") localStorage.removeItem("yonden_minna");
+    if (q !== "0") on = on || localStorage.getItem("yonden_minna") === "1";
+  } catch (e) { /* 覚えられなくても、今回だけは動く */ }
+  if (q !== null) { u.searchParams.delete("minna"); history.replaceState(history.state, "", u.pathname + u.search + u.hash); }
+  return on;
+})();
+
 /* ---------- 画面の状態 ---------- */
 // 広い画面＝PC。スマホを横向きにしたとき（高さが低い）は、幅があってもスマホ版のまま
-const wide = matchMedia("(min-width: 900px) and (min-height: 501px)");
-const ui = { view: "phone", tab: "cars", screen: { name: "list" }, filter: "all", tfilter: "all", retiredOpen: false, backTo: null };
+const wide = matchMedia(MINNA ? "(min-width: 900px)" : "(min-width: 900px) and (min-height: 501px)"); // みんなの画面は、高さが低くても広い画面として扱う
+const ui = { view: "phone", tab: MINNA ? "aki" : "cars", screen: { name: "list" }, filter: "all", tfilter: "all", retiredOpen: false, backTo: null };
 const form = {}; // 予約フォームの入力中の内容（画面を描き直しても消えないように）
 const resetForm = () => { for (const k of Object.keys(form)) delete form[k]; };
 
@@ -110,7 +123,7 @@ function nameChips(q, selected, act) {
 }
 
 /* ---------- 自分の名前（このスマホに覚えておく） ---------- */
-let ME = lsGet("yonden_me") || "";
+let ME = MINNA ? "" : lsGet("yonden_me") || ""; // みんなの画面では覚えない（操作のあいだだけ、選んだ名前が入る）
 function saveMe(n) {
   n = String(n || "").trim().slice(0, 40); if (!n) return;
   ME = n; lsSet("yonden_me", n); resetForm(); meQuery = "";
@@ -153,7 +166,8 @@ const LICENSE_NOTE = {
 const licOf = v => (LICENSES.includes(v.license) ? v.license : "普通");
 const shown = () => active().filter(v => !v.hidden); // 一時的に隠した車は一覧・車検・上のパネルに出さない
 // 専用の車は、専用の人と PC（広い画面）からだけ予約できる
-const canReserve = v => !v.owner || v.owner === ME || wide.matches;
+// （みんなの画面では、名前を選んだあとに専用の人かを見る）
+const canReserve = v => !v.owner || v.owner === ME || (MINNA ? !ME : wide.matches);
 function vehicleTags(v) {
   const l = licOf(v);
   const t = (v.owner ? `<span class="vtag own">${esc(v.owner)}さん専用</span>` : "")
@@ -228,6 +242,7 @@ const errBar = () => (S.error ? `<div class="errbar">${esc(S.error)}</div>` : ""
 
 /* ---------- 画面の切り替え ---------- */
 function applyView() {
+  if (MINNA) { closeModal(); hideSheet(); render(); return; }
   ui.view = wide.matches ? (lsGet("yonden_view") || "pc") : "phone";
   $("switch").hidden = !wide.matches;
   $("phone").hidden = ui.view !== "phone";
@@ -270,6 +285,7 @@ function setScrollPos(p) {
   const head = a.parentElement.querySelector(".a-hhead"); if (head) head.scrollLeft = akiHz(a).scrollLeft; // 上の日付の行もそろえる
 }
 function go(s, fromPop) {
+  if (MINNA && !MINNA_OPS.includes(s.name)) minnaForget(); // 操作が終わった・やめた
   const sc = $("ph-screen"), wasList = ui.screen.name === "list", toList = s.name === "list";
   if (wasList && !toList) listPos = { tab: ui.tab, ...scrollPos() };
   hideSheet();
@@ -282,9 +298,10 @@ function go(s, fromPop) {
   else if (toList && hasNavEntry()) { ignorePop = true; history.back(); } // 「‹」やタブで一覧に戻ったら、積んだ分を外す
 }
 const goBack = () => go(ui.backTo || { name: "list", restore: true });
-function setTab(t) { ui.tab = t; go({ name: "list" }); }
+function setTab(t) { ui.tab = t; if (MINNA) pcUi.page = "aki"; go({ name: "list" }); }
 
 function render() {
+  if (MINNA) minnaLayout();
   if (ui.view === "phone") renderPhone();
   else { renderPc(); if (ui.pcRes) renderResModal(); }
   loadImages();
@@ -342,12 +359,12 @@ function refresh() {
 function renderPhone() {
   const h = $("ph-header"), s = $("ph-screen"), t = $("ph-tabs");
   // 初回は名前を選んでもらう
-  if (!ME) { h.innerHTML = S.membersLoaded ? `<h1>はじめに</h1>` : `<h1>社用車</h1>`; s.innerHTML = errBar() + nameScreen(true); t.hidden = true; return; }
-  t.hidden = false;
+  if (!ME && !MINNA) { h.innerHTML = S.membersLoaded ? `<h1>はじめに</h1>` : `<h1>社用車</h1>`; s.innerHTML = errBar() + nameScreen(true); t.hidden = true; return; }
+  t.hidden = MINNA && wide.matches;
   // 空き表は表の中だけスクロールする（画面全体は動かさない）
   const akiOn = ui.tab === "aki" && ui.screen.name === "list";
   s.classList.toggle("aki-mode", akiOn); $("phone").classList.toggle("aki-on", akiOn);
-  t.innerHTML = [["cars", "🚐", "車両"], ["aki", "📅", "空き表"], ["shaken", "📋", "車検"], ["repair", "🔧", "修理"]].map(([k, ic, l]) =>
+  t.innerHTML = [["cars", "🚐", "車両"], ["aki", "📅", "空き表"], ["shaken", "📋", "車検"], ["repair", "🔧", "修理"]].filter(x => !MINNA || x[0] === "cars" || x[0] === "aki").map(([k, ic, l]) =>
     `<button class="${ui.tab === k ? "on" : ""}" data-act="tab" data-val="${k}"><span class="ic">${ic}</span>${l}${k === "repair" && openCount() ? `<span class="badge">${openCount()}</span>` : ""}</button>`).join("");
   if (ui.screen.name === "me" || ui.screen.name === "notify") {
     ui.backTo = { name: "list", restore: true }; ui.menu = false;
@@ -365,10 +382,12 @@ function renderPhone() {
     else if (ui.tab === "shaken") { title = "車検"; body = listShaken(); }
     else { title = "修理依頼"; body = listRepairs(); }
     if (ui.tab !== "aki") body = (ui.tab === "cars" ? pushBar() : "") + myBar() + body;
+    if (MINNA) { pill = ""; if (ui.tab === "cars") title = "車の一覧"; }
   } else if (sc.name === "done") {
     title = ""; body = doneScreen(sc);
   } else {
     const v = byId(sc.id);
+    if (MINNA && (!v || v.retired || v.hidden || (sc.name === "check" && !checkOn()))) { go({ name: "list" }); return; }
     if (!v || v.retired || v.hidden) { ui.screen = { name: "list" }; return renderPhone(); }
     // 空き表から開いた予約は、空き表に戻る
     back = sc.name === "detail" ? { name: "list", restore: true } : (sc.back || { name: "detail", id: v.id });
@@ -379,6 +398,10 @@ function renderPhone() {
     if (sc.name === "check") { if (!checkOn()) { ui.screen = { name: "list" }; return renderPhone(); } title = "点検"; body = checkForm(v); }
   }
   ui.backTo = back;
+  if (MINNA) {
+    pill = (wide.matches ? `<button class="mn-home" data-act="tab" data-val="aki">📅 空き表へ戻る</button>` : "") + minnaTag();
+    if (!akiOn) body = `<div class="mn-body${sc.name === "list" ? " mn-cars" : ""}">${body}</div>`;
+  }
   h.innerHTML = `${back ? `<button class="back" data-act="back" aria-label="戻る">‹</button>` : ""}<h1>${title}</h1><span class="today">${d.getMonth() + 1}/${d.getDate()}（${DOW[d.getDay()]}）</span>${pill}`;
   s.innerHTML = errBar() + body;
   if (akiOn) bindAkiSync(s);
@@ -465,7 +488,7 @@ function detail(v) {
     ? `<button class="btn primary" data-act="goto" data-val="return" data-id="${v.id}">返却する</button>`
     : (st === "free" ? (canReserve(v) ? `<button class="btn primary" data-act="goto" data-val="reserve" data-id="${v.id}">この車を予約する</button>`
       : `<p class="ownnote">この車は${esc(v.owner)}さん専用です</p>`) : "");
-  return `<div class="hero">${thumbHtml(v, true, true)}${plateHtml(v)}${vehicleTags(v)}${photoBtn(v)}</div>
+  return `<div class="hero">${thumbHtml(v, true, true)}${plateHtml(v)}${vehicleTags(v)}${MINNA ? "" : photoBtn(v)}</div>
   <div class="rows">${rows.map(([k, val]) => `<div class="row"><span class="k">${k}</span><span class="v">${val}</span></div>`).join("")}</div>
   <div class="actions">${actions}${ckBtn}<button class="btn ghost" data-act="goto" data-val="repair" data-id="${v.id}">修理を頼む</button>
     ${st === "use" && canReserve(v) ? `<button class="btn ghost" data-act="goto" data-val="reserve" data-id="${v.id}">この車を予約する</button>` : ""}</div>
@@ -659,7 +682,7 @@ function akiShowBlock(b) {
   if (b.k === "use") {
     const r = b.r, v = byId(r.vehicleId); if (!v) return;
     openSheet(`<h3>${b.late ? "返却遅れ" : AKI_KIND.use}</h3>${akiCarHead(v)}<p><b>${dayLabel(r.from)} 〜 ${dayLabel(r.to)}</b></p>
-      ${b.late ? `<p class="a-late">返却予定日を過ぎていますが、まだ返されていません</p>` : ""}<p>${esc(r.who)}さん → ${esc(r.site)}</p>`);
+      ${b.late ? `<p class="a-late">返却予定日を過ぎていますが、まだ返されていません</p>` : ""}<p>${esc(r.who)}さん → ${esc(r.site)}</p>${MINNA && r.from <= t ? minnaCarBtns(v) : ""}`);
   } else if (b.k === "fix") {
     const r = b.rep, v = byId(r.vehicleId); if (!v) return;
     const until = r.shop && r.shop.until;
@@ -681,7 +704,7 @@ function akiShowCell(vid, i) {
 function akiShowCar(vid) {
   const v = byId(vid); if (!v) return;
   openSheet(`<h3>${esc(v.kind)}</h3>${akiCarHead(v)}${vehicleTags(v)}
-    ${ui.view === "phone" ? `<button type="button" class="abtn go steel" data-act="akiDetail" data-id="${v.id}">この車の詳しい画面を見る</button>` : ""}`);
+    ${MINNA ? minnaCarBtns(v) : ui.view === "phone" ? `<button type="button" class="abtn go steel" data-act="akiDetail" data-id="${v.id}">この車の詳しい画面を見る</button>` : ""}`);
 }
 
 /* ---------- 予約 ---------- */
@@ -713,7 +736,7 @@ const inspClash = (v, from, to) => { const b = inspBlock(v); return !!b && from 
 const inspMsg = v => `この車は車検中です${v.inspection.until ? `（戻り予定 ${fmt(v.inspection.until)}）` : ""}。その日は予約できません`;
 const rangeText = r => (r.from === r.to ? fmt(r.from) : `${fmt(r.from)}〜${fmt(r.to)}`);
 // 取り消せるのは、まだ始まっていない予約。スマホは予約した本人（使う人か予約した人）、PC（広い画面）は全部
-const canCancel = r => r.from > ymd(today()) && (wide.matches || (!!ME && (r.who === ME || r.createdBy === ME)));
+const canCancel = r => !MINNA && r.from > ymd(today()) && (wide.matches || (!!ME && (r.who === ME || r.createdBy === ME)));
 function cancelReservation(id) {
   const r = S.reservations.find(x => x.id === id); if (!r) return;
   if (!canCancel(r)) { toast("この予約は取り消せません"); return; }
@@ -811,12 +834,14 @@ function pickRange(s) {
 // 予約の画面を開く（空き表から：その車と、押した日を借りる日に入れて）。スマホは画面、PCは小さな画面で
 function openReserve(vid, day, back = { name: "list", restore: true }) {
   const v = byId(vid); if (!v) return;
+  if (MINNA && !ME) { withWho("reserve", vid, () => openReserve(vid, day, back)); return; }
+  if (MINNA && !canReserve(v)) { toast(`この車は${v.owner}さん専用です`, "err"); return; }
   resetForm(); form.vid = v.id;
   if (day) {
     const why = blockedDays(v).get(day);
     if (day < ymd(today())) { /* 過ぎた日は入れない */ } else if (why) form.rmsg = `${dayLabel(day)} は${BLOCK_IS[why]}`; else form.s = day;
   }
-  if (ui.view === "phone") go({ name: "reserve", id: v.id, back });
+  if (ui.view === "phone" || MINNA) go({ name: "reserve", id: v.id, back });
   else { ui.pcRes = v.id; render(); }
 }
 // PC：予約の画面（車両の修正と同じ形の小さな画面）。データが届いて描き直しても、見ている位置はそのまま
@@ -1211,7 +1236,7 @@ function doneScreen(sc) {
   const v = sc.check && checkOn() ? byId(sc.check) : null;
   const ask = v ? `<div class="ck-ask"><b>🔍 乗る前の点検をお願いします</b><span>${esc(v.kind)}</span><button class="btn primary" data-act="ckStart" data-id="${v.id}">点検する</button></div>` : "";
   return `<div class="done"><div class="ok">✓</div><h2>${esc(sc.title)}</h2><p>${esc(sc.msg)}</p>${ask}
-  ${ui.tab === "aki" ? `<button class="btn ${v ? "ghost" : "primary"}" data-act="tab" data-val="aki">${v ? "あとで（空き表へ戻る）" : "空き表へ戻る"}</button>` : `<button class="btn ${v ? "ghost" : "primary"}" data-act="tab" data-val="cars">${v ? "あとで（車両一覧へ戻る）" : "車両一覧へ戻る"}</button>`}</div>`;
+  ${ui.tab === "aki" || MINNA ? `<button class="btn ${v ? "ghost" : "primary"}" data-act="tab" data-val="aki">${v ? "あとで（空き表へ戻る）" : "空き表へ戻る"}</button>` : `<button class="btn ${v ? "ghost" : "primary"}" data-act="tab" data-val="cars">${v ? "あとで（車両一覧へ戻る）" : "車両一覧へ戻る"}</button>`}</div>`;
 }
 
 /* ================= PC版ダッシュボード ================= */
@@ -1221,7 +1246,7 @@ const pcUi = (() => {
   let p = {}; try { p = JSON.parse(lsGet("yonden_pc_ui") || "{}") || {}; } catch (e) { p = {}; }
   return { page: ["aki", "check"].includes(p.page) ? p.page : def.page, filter: p.filter || def.filter, type: p.type || def.type, groups: { ...def.groups, ...(p.groups || {}) }, panels: { ...def.panels, ...(p.panels || {}) } };
 })();
-const savePcUi = () => lsSet("yonden_pc_ui", JSON.stringify(pcUi));
+const savePcUi = () => MINNA || lsSet("yonden_pc_ui", JSON.stringify(pcUi));
 const PC_FILTERS = [["all", "全部"], ["free", "空き"], ["use", "使用中"], ["fix", "修理中"], ["insp", "車検中"], ["own", "専用"]];
 const PANEL_LIMIT = 3;
 // パネルの中身を3件まで出し、残りは「＋ ほか○台を表示」で開く
@@ -1234,16 +1259,17 @@ function foldList(key, items, unit) {
 }
 
 // PC のいちばん上のタブ（今日の状況・空き表・点検表）。点検表は、設定でオンにしたときだけ
-const pcTabs = () => `<div class="pctabs" role="tablist">${[["dash", "🚐 今日の状況"], ["aki", "📅 空き表"], ...(checkOn() ? [["check", "📋 点検表"]] : [])].map(([k, l]) =>
+const pcTabs = () => `<div class="pctabs" role="tablist">${[...(MINNA ? [] : [["dash", "🚐 今日の状況"]]), ["aki", "📅 空き表"], ...(MINNA ? [["cars", "🚐 車の一覧"]] : []), ...(checkOn() ? [["check", "📋 点検表"]] : [])].map(([k, l]) =>
   `<button type="button" role="tab" class="${pcUi.page === k ? "on" : ""}" data-act="pcPage" data-val="${k}" aria-selected="${pcUi.page === k}">${l}</button>`).join("")}</div>`;
 function renderPc() {
   const vs = shown(), d = today();
   if (pcUi.page === "check" && !checkOn()) pcUi.page = "dash"; // 点検表をオフにしたら、今日の状況へ
+  if (MINNA && pcUi.page !== "check") pcUi.page = "aki"; // みんなの画面には「今日の状況」（事務所用）を出さない
   $("pc").classList.toggle("pc-check", pcUi.page === "check"); // 点検表のときだけ、画面の幅いっぱいに
   if (pcUi.page === "check") {
-    $("pc").classList.remove("pc-aki"); $("switch").hidden = !wide.matches;
+    $("pc").classList.remove("pc-aki"); $("switch").hidden = !wide.matches || MINNA;
     const sc = $("pc").querySelector(".cks-scroll"), left = sc ? sc.scrollLeft : 0; // 横にずらした位置は、描き直してもそのまま
-    $("pc").innerHTML = pcTabs() + errBar() + checkPage();
+    $("pc").innerHTML = (MINNA ? `<div class="a-top">${pcTabs()}${minnaTag()}</div>` : pcTabs()) + errBar() + checkPage();
     const sc2 = $("pc").querySelector(".cks-scroll"); if (sc2) sc2.scrollLeft = left;
     return;
   }
@@ -1252,7 +1278,7 @@ function renderPc() {
   // 空き表のときは、上の「スマホ版／PC版ダッシュボード」を、タブの行の右はしに小さく置く
   $("switch").hidden = !wide.matches || pcUi.page === "aki";
   if (pcUi.page === "aki") {
-    const sw = `<div class="sw-mini" role="group" aria-label="表示の切り替え"><button data-act="view" data-val="phone">スマホ版</button><button class="on" data-act="view" data-val="pc">PC版ダッシュボード</button></div>`;
+    const sw = MINNA ? minnaTag() : `<div class="sw-mini" role="group" aria-label="表示の切り替え"><button data-act="view" data-val="phone">スマホ版</button><button class="on" data-act="view" data-val="pc">PC版ダッシュボード</button></div>`;
     $("pc").innerHTML = `<div class="aki-head"><div class="a-top">${pcTabs()}${sw}</div>${errBar()}</div>${akiHtml(true)}`;
     fitAki();
     return;
@@ -2126,16 +2152,9 @@ function checkStateText(v) {
   const n = ngOf(c);
   return n ? `<span class="warn">問題あり ${n}こ</span>（${esc(c.by || "")}さん）` : `済み（${esc(c.by || "")}さん）`;
 }
-// スマホに出す短い名前（最初の24こ。足した項目は、そのままの名前）と、まとまりの名前
-const CHECK_PH = {
-  i01: "ペダルの踏みしろ・効き具合", i02: "ブレーキ液の量", i03: "エアブレーキの空気圧力計の上がり具合", i04: "排気音が正常か", i05: "駐車ブレーキの効き具合",
-  i06: "ホイールの取付状態", i07: "空気圧", i08: "亀裂・損傷", i09: "異常摩耗", i10: "溝の深さ", i11: "バッテリー液の量",
-  i12: "冷却水の量", i13: "ファン・ベルトの張り具合・損傷", i14: "エンジン・オイルの量", i15: "かかり具合・異音", i16: "アイドリング時の回転数",
-  i17: "点灯・点滅具合", i18: "汚れ・損傷", i19: "ウォッシャー液の量・噴射", i20: "ワイパーの拭き取り", i21: "エアタンク内の凝水",
-  i22: "オイル・液漏れ", i23: "外装（傷・へこみ）", i24: "ドライブレコーダー（電源・表示・日時・エラー）",
-};
+// 項目の名前は、いつも設定の名前（x.name）を出す（id で決まった名前に置きかえない。会社ごとに同じ id で中身を変えているため）
+// まとまりの名前（最初の24この分類だけ、短くする）
 const CHECK_GROUP = { "タイヤの点検": ["タイヤ"], "原動機": ["エンジン"], "灯火装置・方向指示器": ["ライト・ウィンカー", "ヘッドランプ・ブレーキランプ・ウィンカー"] };
-const phName = x => CHECK_PH[x.id] || x.name;
 // 点検の入力中の内容
 const cform = { vid: null, date: "", monthly: false, res: {}, memo: {}, meter: "", err: "", busy: false };
 function resetCform(v) {
@@ -2144,6 +2163,7 @@ function resetCform(v) {
 }
 function openCheck(vid, back) {
   const v = byId(vid); if (!v || !checkOn()) return;
+  if (MINNA && !ME) { withWho("check", vid, () => openCheck(vid, back)); return; }
   resetCform(v); hideSheet();
   go({ name: "check", id: v.id, back: back || { name: "list", restore: true } });
 }
@@ -2159,7 +2179,7 @@ function ckAnswer(id, val) {
 // 1この行：名前と、大きい「OK」「問題あり」。問題ありなら「どんな状態ですか？」
 function ckRow(x) {
   const r = cform.res[x.id];
-  return `<div class="ck-row${r === "ng" ? " ng" : ""}"><span class="ck-lab">${esc(phName(x))}${x.air ? `<span class="ck-airtag">エアタンク車だけ</span>` : ""}</span>
+  return `<div class="ck-row${r === "ng" ? " ng" : ""}"><span class="ck-lab">${esc(x.name)}${x.air ? `<span class="ck-airtag">エアタンク車だけ</span>` : ""}</span>
     <button type="button" class="ck-okb" data-act="ckAns" data-id="${x.id}" data-val="ok" aria-pressed="${r === "ok"}">OK</button>
     <button type="button" class="ck-ngb" data-act="ckAns" data-id="${x.id}" data-val="ng" aria-pressed="${r === "ng"}">問題あり</button></div>
     ${r === "ng" ? `<div class="ck-ngnote"><label for="ckm-${x.id}">どんな状態ですか？</label>
@@ -2207,7 +2227,7 @@ async function saveCheck(v) {
   if (items.some(x => !cform.res[x.id])) return;
   const noMemo = items.find(x => cform.res[x.id] === "ng" && !String(cform.memo[x.id] || "").trim());
   if (noMemo) {
-    cform.err = `「${phName(noMemo)}」が問題ありです。どんな状態か書いてください`; render();
+    cform.err = `「${noMemo.name}」が問題ありです。どんな状態か書いてください`; render();
     const m = document.querySelector(`[data-ckmemo="${noMemo.id}"]`); if (m) { m.focus({ preventScroll: true }); m.scrollIntoView({ block: "center" }); }
     return;
   }
@@ -2423,6 +2443,7 @@ function checkSheetScreen(v, ym, recs) {
     if (n) body = k === "checker" || !D.saved[k] ? bigStamp(n) // 点検の確認・月末の点検から入った印
       : `<button type="button" class="cks-undo" data-act="ckSeal" data-val="${k}" data-id="off" title="押すと、この印を取り消せます">${bigStamp(n)}</button>`;
     else if (k === "checker" && !D.month.length) body = `<span class="m">点検なし</span>`;
+    else if (MINNA) body = `<span class="m">確認待ち ${D.wait.length}日</span>`; // 印は事務所で
     else body = `${k === "checker" ? `<span class="m">確認待ち ${D.wait.length}日</span>` : ""}<button type="button" class="btn ghost small" data-act="ckSeal" data-val="${k}">確認する</button>`;
     return `<div><span class="sl">${l}</span><span class="sv">${body}</span></div>`;
   };
@@ -2459,10 +2480,10 @@ function checkPage() {
   return `<div class="ck-page">
     <div class="ck-tools">
       <div class="ck-mnav"><button type="button" class="pcal-nav" data-act="ckMonth" data-val="-1" aria-label="前の月">‹</button><b>${y}年${m}月</b><button type="button" class="pcal-nav" data-act="ckMonth" data-val="1"${ckUi.ym >= thisYm ? " disabled" : ""} aria-label="次の月">›</button></div>
-      <label class="ck-who">確認する人<select data-ckwho aria-label="確認する人">${checker() ? "" : `<option value="">選んでください</option>`}${names.map(n => `<option${n === checker() ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+      ${MINNA ? "" : `<label class="ck-who">確認する人<select data-ckwho aria-label="確認する人">${checker() ? "" : `<option value="">選んでください</option>`}${names.map(n => `<option${n === checker() ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
       <span class="sp"></span>
       <button type="button" class="btn ghost small" data-act="ckPrintAll"${recs ? "" : " disabled"}>この月の全部の車を印刷</button>
-      <button type="button" class="btn primary small" data-act="ckPrint"${recs ? "" : " disabled"}>印刷する（A4横）</button>
+      <button type="button" class="btn primary small" data-act="ckPrint"${recs ? "" : " disabled"}>印刷する（A4横）</button>`}
     </div>
     <div class="ck-chips" role="group" aria-label="車">${cars.map(c => `<button type="button" class="ck-chip" data-act="ckCar" data-id="${c.id}" aria-pressed="${c.id === v.id}">${esc(plate4(c))}${driverOf(c) ? `<span>${esc(surname(driverOf(c)))}</span>` : ""}</button>`).join("")}</div>
     ${S.checkErr ? `<div class="errbar">${esc(S.checkErr)}</div>` : !recs || !S.checksLoaded ? `<div class="loading">読み込み中…</div>` : checkSheetScreen(v, ckUi.ym, recs)}
@@ -2845,6 +2866,7 @@ document.addEventListener("click", e => {
   if (ui.menu && !e.target.closest(".me-menu, .me-pill")) { ui.menu = false; render(); return; }
   if (!el) return;
   const { act, id, val } = el.dataset;
+  if (MINNA && minnaBusy() && (act === "tab" || act === "back")) { toast("送っています。少し待ってください"); return; }
   switch (act) {
     case "meMenu": ui.menu = !ui.menu; render(); break;
     case "goNotify": go({ name: "notify" }); break;
@@ -2862,7 +2884,11 @@ document.addEventListener("click", e => {
     case "tfilter": ui.tfilter = val; render(); break;
     case "detail": detMonth = 0; go({ name: "detail", id }); break;
     case "back": goBack(); break;
-    case "goto": go({ name: val, id }); break;
+    case "whoPick": whoPick(val); break; // みんなの画面：「だれが使いますか？」
+    case "whoCancel": whoCancel(); break;
+    case "goto": { // みんなの画面で、空き表の小さな画面から開いたときは、空き表に戻る
+      const s = { name: val, id, ...(MINNA && ui.screen.name === "list" ? { back: { name: "list", restore: true } } : {}) };
+      if (val === "reserve" && MINNA) openReserve(id, null, { name: "detail", id }); else withWho(val, id, () => go(s)); break; }
     case "me": saveMe(val); break;
     case "meEdit": go({ name: "me" }); break;
     case "whoOther": form.other = true; form.picking = true; form.whoQ = ""; form.err = ""; render(); break;
@@ -2873,8 +2899,8 @@ document.addEventListener("click", e => {
     case "rcClear": if (!form.busy) { form.s = form.e = null; form.days = []; form.rmsg = ""; form.err = ""; render(); } break;
     // 続けて／飛び飛び を切り替えたら、選んでいた日はいったん消す
     case "rcMode": if (!form.busy && (val === "multi") !== multi()) { form.mode = val; form.s = form.e = null; form.days = []; form.rmsg = ""; form.err = ""; render(); } break;
-    case "pcPage": pcUi.page = val; savePcUi(); render(); break;
-    case "akiType": akiUi.type = val; lsSet("yonden_aki_type", val); render(); break;
+    case "pcPage": if (val === "cars") { setTab("cars"); break; } pcUi.page = val; savePcUi(); render(); break;
+    case "akiType": akiUi.type = val; if (!MINNA) lsSet("yonden_aki_type", val); render(); break;
     case "akiBlk": akiShowBlock(akiList[Number(val)]); break;
     case "akiCell": { const r = el.getBoundingClientRect(), i = Math.floor((e.clientX - r.left) / (r.width / AKI_DAYS)); if (i >= 0 && i < AKI_DAYS) akiShowCell(id, i); break; }
     case "akiCar": akiShowCar(id); break;
@@ -2886,7 +2912,7 @@ document.addEventListener("click", e => {
     case "cancelRes": cancelReservation(id); break;
     case "detMonth": detMonth = Math.max(0, Math.min(12, detMonth + Number(val))); render(); break;
     case "return": { const v = byId(id); if (v) doReturn(v, val, el.dataset.rid); break; }
-    case "myReturn": go({ name: "return", id, rid: val }); break;
+    case "myReturn": withWho("return", id, () => go({ name: "return", id, rid: val, ...(MINNA ? { back: { name: "list", restore: true } } : {}) })); break;
     case "sym": toggleSym(val); break;
     case "rmPhoto": removeRepairPhoto(Number(val)); break;
     case "sendRepair": { const v = byId(id); if (v) doRepair(v); break; }
@@ -2987,6 +3013,7 @@ document.addEventListener("submit", e => {
   if (e.target.id === "sform") { e.preventDefault(); saveSettings(e.target); }
   if (e.target.id === "ioform") { e.preventDefault(); saveInspOut(e.target); }
   if (e.target.id === "ibform") { e.preventDefault(); saveInspBack(e.target); }
+  if (e.target.id === "mnfree") { e.preventDefault(); whoPick($("mnfree-in").value); }
 });
 // 予約フォームの入力を覚えておく（スマホの画面と、PCの予約の小さな画面）
 const inResForm = el => (ui.view === "phone" ? $("ph-screen").contains(el) : !!el.closest(".rmodal"));
@@ -3009,7 +3036,7 @@ document.addEventListener("keydown", e => {
   if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("tr.grp[data-act]")) { e.preventDefault(); e.target.click(); }
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { if (viewer) closeViewer(); else if (sheetOpen()) closeSheet(); else if (!$("modal").hidden) closeModal(); }
+  if (e.key === "Escape") { if (viewer) closeViewer(); else if ($("mnwho")) whoCancel(); else if (sheetOpen()) closeSheet(); else if (!$("modal").hidden) closeModal(); }
   if (e.key === "Enter" && e.target.matches && e.target.matches(".zoomable")) e.target.click();
 });
 document.addEventListener("toggle", e => {
@@ -3022,6 +3049,8 @@ wide.addEventListener("change", applyView);
 addEventListener("popstate", () => {
   // 履歴を外し終わったあとも、一覧の位置を合わせ直す（空き表の小さな画面を閉じたときは、今の位置のまま）
   if (ignorePop) { const k = ignorePop; ignorePop = false; if (k !== "sheet") applyListPos(); return; }
+  if ($("mnwho")) { closeWho(); if (ui.screen.name !== "list") history.pushState({ sharyo: 1 }, ""); return; } // みんなの画面：「だれが使いますか？」を閉じる
+  if (MINNA && minnaBusy()) { history.pushState({ sharyo: 1 }, ""); return; } // 送っている途中は戻らない
   if (sheetOpen()) { closeSheet(true); return; } // 空き表で押して出た小さな画面を閉じる
   if (ui.view !== "phone" || ui.screen.name === "list") return;
   if (viewer) { closeViewer(); history.pushState({ sharyo: 1 }, ""); return; }
@@ -3073,6 +3102,7 @@ function startSync() {
   onSnapshot(collection(db, "members"), snap => {
     S.members = snapList(snap); S.membersLoaded = true;
     refresh(); renderMemberList();
+    if ($("mnnames")) $("mnnames").innerHTML = whoButtons();
   }, e => { console.warn("名簿を読めません", e); S.membersLoaded = true; refresh(); });
   onSnapshot(doc(db, "settings", "app"), d => {
     S.settingsExists = d.exists();
@@ -3097,6 +3127,76 @@ function startSync() {
   }, nwarn);
   // 許可済みの端末は、開くたびにトークンを取り直して保存する。サーバーで無効として消されていたら、古い登録を捨てて取り直す
   if (ME && pushState() === "on") checkMyPush().catch(e => console.warn(e));
+}
+
+/* ---------- みんなの画面（課の大きいタッチモニター。名前を覚えず、操作のたびに「だれが」を聞く） ---------- */
+const MINNA_IDLE = 60000; // この時間（ミリ秒）さわらなければ、空き表に戻す
+const MINNA_OPS = ["reserve", "return", "repair", "check"]; // 「だれが」が要る画面。ここにいるあいだだけ、選んだ名前を ME に入れておく
+const minnaBusy = () => !!(form.busy || rform.busy || cform.busy); // 送っている途中
+const minnaTag = () => `<span class="mn-tag">みんなの画面</span>`;
+// 選んだ名前と、入力の途中のものを消す（次の人に見えないように）
+function minnaForget() { ME = ""; resetForm(); resetRform(null); resetCform(null); }
+// 広い画面の空き表・点検表は PC版の形、そのほか（車の一覧・予約・返却など）はスマホ版の画面を大きくして使う。使わないほうは空にする
+function minnaLayout() {
+  ui.view = wide.matches && ui.tab === "aki" && ui.screen.name === "list" ? "pc" : "phone";
+  $("switch").hidden = true; $("phone").hidden = ui.view !== "phone"; $("pc").hidden = ui.view !== "pc";
+  $(ui.view === "pc" ? "ph-screen" : "pc").innerHTML = "";
+}
+// 「だれが使いますか？」の画面。next は、名前を選んだあとにすること
+const WHO_OPS = { reserve: "予約する", return: "返却する", repair: "修理を頼む", check: "点検する" };
+let whoNext = null;
+// 設定の名簿と同じ順
+const whoButtons = () => {
+  if (!S.membersLoaded) return `<div class="loading">読み込み中…</div>`;
+  const list = MGROUPS.flatMap(g => activeMembers().filter(m => mGroupOf(m) === g)
+    .sort((a, b) => (a.shozoku || "").localeCompare(b.shozoku || "", "ja") || byLen(a.name, b.name)));
+  return list.map(m => `<button type="button" class="mn-name" data-act="whoPick" data-val="${esc(m.name)}">${esc(m.name)}</button>`).join("")
+    || `<div class="empty">名簿がまだありません。下の欄に名前を入れてください</div>`;
+};
+function withWho(op, vid, next) {
+  if (!MINNA || ME) { next(); return; }
+  const v = byId(vid); if (!v) return;
+  hideSheet(); closeWho();
+  const el = document.createElement("div"); el.id = "mnwho"; el.className = "mn-who";
+  el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "だれが使いますか？");
+  el.innerHTML = `<div class="mn-whohead"><div><h2>だれが使いますか？</h2><p>${WHO_OPS[op]}：${esc(v.kind)}　${plateText(v)}</p></div><button type="button" class="btn ghost" data-act="whoCancel">やめる</button></div>
+    <div class="mn-names" id="mnnames">${whoButtons()}</div>
+    <form class="mn-free" id="mnfree"><label for="mnfree-in">名簿にない人はここに入力</label><div><input id="mnfree-in" maxlength="40" autocomplete="off" placeholder="名前"><button class="btn primary">この名前で進む</button></div></form>`;
+  document.body.appendChild(el); whoNext = next;
+  if (useNavHistory() && !hasNavEntry()) history.pushState({ sharyo: 1 }, ""); // 端末の「戻る」で、この画面だけ閉じられるように
+}
+function closeWho() { const el = $("mnwho"); if (el) el.remove(); whoNext = null; }
+// 積んだ履歴も外す（空き表・車の一覧の上で開いたとき）
+function whoCancel() {
+  closeWho();
+  if (ui.screen.name === "list" && hasNavEntry()) { ignorePop = "sheet"; history.back(); }
+}
+function whoPick(name) {
+  const n = String(name || "").trim().slice(0, 40), next = whoNext; if (!n || !next) return;
+  closeWho(); ME = n; next();
+  if (!MINNA_OPS.includes(ui.screen.name)) { ME = ""; whoCancel(); } // 進めなかったとき（ほかの人の専用車など）
+}
+// 空き表で押したときの小さな画面に出すボタン
+function minnaCarBtns(v) {
+  const st = status(v), use = st === "use" ? currentUse(v) : null, ok = st === "free" || st === "use";
+  const b = (act, label, val = "", cls = "steel") => `<button type="button" class="abtn go ${cls}" data-act="${act}" data-id="${v.id}" data-val="${esc(val)}">${label}</button>`;
+  return `<div class="mn-btns">${use ? b("myReturn", "返却する", use.id, "") : ""}${ok && canReserve(v) ? b("akiReserve", "予約する", "", use ? "steel" : "") : ""}${
+    ok && checkOn() && !S.checkErr ? b("ckStart", checkOf(v.id, ymd(today())) ? "点検をやり直す" : "点検する") : ""}${b("goto", "修理を頼む", "repair")}${b("akiDetail", "詳しく見る")}</div>`;
+}
+// 全部閉じて、空き表の最初の形に戻す
+function minnaHome() {
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  closeViewer(); closeWho(); closeModal(); $("toast").hidden = true;
+  ui.filter = ui.tfilter = "all"; akiUi.type = "all"; detMonth = 0; ckUi.ym = ymOf(ymd(today()));
+  ui.tab = "aki"; pcUi.page = "aki"; go({ name: "list" });
+  const a = akiScroller(); if (a) setScrollPos({ aki: true, top: 0, left: 0 });
+}
+if (MINNA) {
+  document.documentElement.classList.add("minna");
+  let last = Date.now(), rested = true; // rested：もう空き表に戻してある
+  const touched = () => { last = Date.now(); rested = false; };
+  ["pointerdown", "touchmove", "wheel", "keydown", "input", "change"].forEach(t => addEventListener(t, touched, { capture: true, passive: true }));
+  setInterval(() => { if (!rested && Date.now() - last >= MINNA_IDLE && !minnaBusy()) { rested = true; minnaHome(); } }, 1000);
 }
 
 applyView();

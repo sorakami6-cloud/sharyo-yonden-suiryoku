@@ -1015,3 +1015,69 @@ input[type="search"]::-webkit-search-decoration{-webkit-appearance:none}
 .iadd{display:flex;gap:8px;margin-top:8px}
 .iadd input{flex:1;min-width:0}
 .iadd[hidden]{display:none}
+
+/* =====================================================================
+   みんなの画面（課の大きいタッチモニター。?minna=1 で開いた端末だけ。html に .minna が付く）
+   ===================================================================== */
+.mn-tag{margin-left:auto;align-self:center;flex:none;font-size:12px;opacity:.65;white-space:nowrap}
+.mn-home{flex:none;min-height:44px;padding:0 18px;border:0;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;font-size:17px;font-weight:700}
+.minna .phone header .mn-tag{margin-left:0}
+.minna .phone{position:fixed;inset:0;width:100%;height:auto;margin:0;border:0;border-radius:0}
+.minna .back{min-width:44px;min-height:44px}
+/* 「だれが使いますか？」 */
+.mn-who{position:fixed;inset:0;z-index:58;background:var(--bg);overflow:auto;padding:clamp(14px,2.2vw,40px);display:flex;flex-direction:column;gap:clamp(12px,1.6vw,28px)}
+.mn-whohead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.mn-whohead h2{margin:0;font-size:clamp(23px,2.4vw,44px);font-weight:900;line-height:1.3}
+.mn-whohead p{margin:4px 0 0;color:var(--mute);font-weight:700;font-size:clamp(14px,1.2vw,22px);overflow-wrap:anywhere}
+.mn-whohead .btn{width:auto;flex:none;padding:12px clamp(18px,2vw,40px);font-size:clamp(16px,1.3vw,24px)}
+.mn-names{display:grid;grid-template-columns:repeat(auto-fill,minmax(clamp(140px,17vw,330px),1fr));gap:clamp(8px,1vw,18px)}
+.mn-name{min-height:clamp(64px,6.6vw,126px);padding:4px 10px;border:2px solid var(--line-strong);border-radius:16px;background:var(--paper);color:var(--ink);font-size:clamp(19px,1.9vw,36px);font-weight:900;line-height:1.2;overflow-wrap:anywhere}
+.mn-name:active{background:var(--steel);border-color:var(--steel);color:#fff}
+.mn-names .empty,.mn-names .loading{grid-column:1 / -1}
+.mn-free label{display:block;font-weight:700;margin-bottom:6px;font-size:clamp(15px,1.2vw,22px)}
+.mn-free > div{display:flex;gap:10px;max-width:900px}
+.mn-free input{flex:1;min-width:0;font-size:clamp(17px,1.4vw,26px)}
+.mn-free .btn{width:auto;flex:none;padding:12px 20px;font-size:clamp(15px,1.3vw,24px)}
+.mn-btns{display:grid;gap:10px}
+@media (min-width:900px){
+  :root.minna{background:none} .minna body{background:var(--bg)} /* 高さの低い画面でも、地の色をふつうに */
+  .minna .phone header{padding:12px 24px}
+  .minna .phone header h1{font-size:26px}
+  .minna .phone header .today{font-size:18px}
+  .minna .screen{padding:20px 24px 40px}
+  .minna .mn-body{max-width:860px;margin:0 auto;zoom:1.15}
+  .minna .mn-body.mn-cars{max-width:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 14px;align-items:start}
+  .minna .mn-cars > .chips,.minna .mn-cars > .empty,.minna .mn-cars > .loading{grid-column:1 / -1}
+  /* 予約：今月と来月を横に並べる */
+  .minna .rc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .minna .rc > *{grid-column:1 / -1}
+  .minna .rc > .rc-cal{grid-column:auto}
+  .minna .ngrid{grid-template-columns:repeat(5,1fr)}
+  .minna .toast{bottom:40px;font-size:20px}
+  .minna .asheet{max-width:640px;padding:26px;gap:16px;font-size:19px}
+  .minna .asheet h3{font-size:26px}
+  .minna .abtn{min-height:64px;font-size:21px}
+  .mn-btns{grid-template-columns:1fr 1fr}
+}
+/* 1920×1080 くらいのモニター：空き表の文字と行も大きく（日付の行の高さと、空き台数の行の位置はそろえる） */
+@media (min-width:1400px){
+  .minna .mn-body{zoom:1.35}
+  .minna .pctabs button{font-size:22px;padding:12px 28px}
+  .minna .a-ptabs{width:min(720px,100%)}
+  .minna .a-ptabs button{min-height:50px;font-size:20px}
+  .minna .a-ptabs button .n{font-size:15px}
+  .minna .a-span,.minna .a-legend{font-size:17px}
+  .minna .aki.is-pc .a-grid{--namew:240px;--rowh:72px}
+  .minna .aki.is-pc .a-corner,.minna .aki.is-pc .a-hd{height:56px;font-size:15px}
+  .minna .aki.is-pc .a-hd b{font-size:21px}
+  .minna .aki.is-pc .a-cnth,.minna .aki.is-pc .a-cnt{top:56px;height:38px;font-size:18px}
+  .minna .aki.is-pc .a-gname{font-size:16px}
+  .minna .aki.is-pc .aplate{min-width:126px}
+  .minna .aki.is-pc .aplate .t{font-size:13px}
+  .minna .aki.is-pc .aplate .h{font-size:15px}
+  .minna .aki.is-pc .aplate .n{font-size:25px}
+  .minna .aki.is-pc .a-thumb .thumb{width:66px;height:50px}
+  .minna .aki.is-pc .a-thumb .thumb svg{width:56px}
+  .minna .aki.is-pc .a-blk{height:58px;font-size:18px}
+  .minna .aki.is-pc .a-blk small{font-size:15px}
+}
