@@ -36,7 +36,7 @@ const db = initializeFirestore(fbApp, { localCache: persistentLocalCache({ tabMa
 const storage = getStorage(fbApp);
 
 /* ---------- 定数 ---------- */
-const APP_VERSION = "35"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
+const APP_VERSION = "36"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
 const TYPES = ["トラック", "バン", "普通車"];
 const SHOP_NAME = COMPANY.shopName || "整備工場"; // 整備工場の名前。専用ページは shop/
 // 見本か。見本では、サンプルの車も空き表・整備工場の画面に出す（会社用では出さない）
@@ -831,16 +831,19 @@ function formRanges(slots, f = form) {
   return [{ from: f.s, to: f.e, ...(f.h1 ? { fromHalf: f.h1 } : {}), ...(f.h2 ? { toHalf: f.h2 } : {}) }];
 }
 const multi = () => form.mode === "multi"; // 予約カレンダーの選び方：続けて（借りる日→返す日）／飛び飛び（1日ずつ）
-// 予約画面のカレンダー（今月と来月を縦に並べる）
+// 予約画面のカレンダー（今月から3か月分。版36で2か月→3か月）。広い画面は横に3つ、スマホは縦に並べる
+// スマホは長くなりすぎないよう、もう過ぎた週（gone）は出さない
+const RC_MONTHS = 3;
 function rangeMonth(y, m, blocked, slots) {
   const first = new Date(y, m, 1); y = first.getFullYear(); m = first.getMonth(); // 12月の「来月」（m＝12）は、次の年の1月に直す（版32）
   const t = ymd(today()), n = new Date(y, m + 1, 0).getDate(), e = form.e || form.s;
   const picked = new Set(multi() ? form.days || [] : []);
+  const wk0 = ymd(addDays(today(), -today().getDay())), gone = d => (ymd(new Date(y, m, d + 6 - new Date(y, m, d).getDay())) < wk0 ? " gone" : ""); // 今週より前の週か
   let h = `<div class="rc-cal"><h3>${y}年${m + 1}月</h3><div class="rc-wk">${[...DOW].map((w, i) => `<div class="${i === 0 ? "sun" : i === 6 ? "sat" : ""}">${w}</div>`).join("")}</div><div class="rc-grid">`;
-  for (let i = 0; i < first.getDay(); i++) h += `<div></div>`;
+  for (let i = 0; i < first.getDay(); i++) h += `<div class="${gone(1).trim()}"></div>`;
   for (let d = 1; d <= n; d++) {
     const dt = new Date(y, m, d), s = ymd(dt), w = dt.getDay(), why = blocked.get(s), fh = s >= t ? freeHalf(slots, s) : "";
-    const c = ["rc-d"]; if (redDay(dt)) c.push("sun"); else if (w === 6) c.push("sat"); // 日曜・祝日は赤、土曜は青
+    const c = ["rc-d" + gone(d)]; if (redDay(dt)) c.push("sun"); else if (w === 6) c.push("sat"); // 日曜・祝日は赤、土曜は青
     if (s < t) c.push("past"); else if (why) c.push("busy"); else if (fh) c.push("half");
     if (s === t) c.push("today");
     if (multi()) { if (picked.has(s)) c.push("pick"); } // 飛び飛び：1日ずつ緑の丸（間はつながない）
@@ -899,7 +902,7 @@ function rangePicker(v) {
     <div class="rc-sum"><p class="rc-days${multi() ? " sub2" : ""}">${sum}</p>
       <button type="button" class="rc-clr" data-act="rcClear"${any || form.rmsg ? "" : " disabled"}>やり直す</button></div>
     ${form.rmsg ? `<p class="rc-msg">${esc(form.rmsg)}</p>` : ""}
-    ${rangeMonth(td.getFullYear(), td.getMonth(), blocked, slots)}${rangeMonth(td.getFullYear(), td.getMonth() + 1, blocked, slots)}
+    ${Array.from({ length: RC_MONTHS }, (_, i) => rangeMonth(td.getFullYear(), td.getMonth() + i, blocked, slots)).join("")}
     <div class="rc-legend"><span><i class="rc-on"></i>選んだ日</span><span><i class="rc-today"></i>今日</span><span><s>12</s>＝予約・車検・修理で使えない日</span></div>
   </div>`;
 }

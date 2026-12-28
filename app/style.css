@@ -806,6 +806,15 @@ input[type="search"]::-webkit-search-decoration{-webkit-appearance:none}
 .tabs{z-index:10}
 /* PC：予約の小さな画面 */
 .rmodal.modal{width:min(520px,100%)}
+/* スマホ（縦に3か月）：もう過ぎた週は出さない。広い画面（横に3か月）は、高さがそろうように全部出す（版36） */
+.rc-grid .gone{display:none}
+@media (min-width:1000px){
+  .rmodal.modal{width:min(980px,100%)}
+  .rmodal .rc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .rmodal .rc > *{grid-column:1 / -1}
+  .rmodal .rc > .rc-cal{grid-column:auto}
+  .rmodal .rc-grid .gone{display:block} .rmodal .rc-grid .rc-d.gone{display:flex}
+}
 
 /* =====================================================================
    点検（日常・1ヶ月点検）。設定で「点検表をつかう」をオンにしたときだけ出る
@@ -1076,8 +1085,12 @@ input[type="search"]::-webkit-search-decoration{-webkit-appearance:none}
   .minna .mn-body{max-width:860px;margin:0 auto;zoom:1.15}
   .minna .mn-body.mn-cars{max-width:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 14px;align-items:start}
   .minna .mn-cars > .chips,.minna .mn-cars > .empty,.minna .mn-cars > .loading{grid-column:1 / -1}
-  /* 予約：今月と来月を横に並べる */
-  .minna .rc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  /* 予約：3か月を横に並べる（版36） */
+  .minna .mn-body:has(.rc){max-width:1120px}
+  .minna .rc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .minna .rc-grid .gone{display:block} .minna .rc-grid .rc-d.gone{display:flex}
+  .minna .rc-d button{width:min(42px,100%);height:auto;aspect-ratio:1}
+  .minna .rc-d.half button{width:34px}
   .minna .rc > *{grid-column:1 / -1}
   .minna .rc > .rc-cal{grid-column:auto}
   .minna .ngrid{grid-template-columns:repeat(5,1fr)}
