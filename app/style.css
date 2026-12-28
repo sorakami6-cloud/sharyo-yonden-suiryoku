@@ -698,6 +698,8 @@ input[type="search"]::-webkit-search-decoration{-webkit-appearance:none}
   #ph-screen.aki-mode{padding-top:6px;padding-bottom:calc(52px + max(0px,calc(var(--sab) - 10px)))}
   #ph-screen .aki{gap:6px}
   #ph-screen .a-legend{display:none}
+  #ph-screen .aki{position:relative} #ph-screen .chips.aki-types{max-width:none;width:calc(100% - 262px)} /* 「前へ・次へ」は種類のボタンの右に */
+  #ph-screen .pgr.a-pg{position:absolute;right:0;top:0;gap:6px} #ph-screen .pgr.a-pg button{min-height:36px;padding:0 10px}
   #ph-screen .aki-types .chip{min-height:36px;flex-direction:row;column-gap:6px;font-size:14px}
   /* 横向きは高さが少ないので、車種名はナンバーの右に置く */
   #ph-screen .a-grid,#ph-screen .a-split{--rowh:40px;--namew:234px}
@@ -750,6 +752,15 @@ input[type="search"]::-webkit-search-decoration{-webkit-appearance:none}
 .rc-msg{margin:0;font-size:14px;font-weight:700;color:var(--fix-t);overflow-wrap:anywhere}
 .rc-cal{background:var(--paper);border:1.5px solid var(--line);border-radius:12px;padding:12px 8px}
 .rc-cal h3{font-size:16px;margin:0 0 8px 6px}
+/* 小さな「前へ・次へ」（版37） */
+.pgr{display:flex;align-items:center;justify-content:center;gap:12px}
+.pgr span{font-size:14px;font-weight:700;color:var(--mute);white-space:nowrap;min-width:92px;text-align:center}
+.pgr button{min-height:40px;padding:0 14px;border:1.5px solid var(--line-strong);border-radius:999px;background:var(--paper);color:var(--steel-t);font-size:14px;font-weight:700;white-space:nowrap}
+.pgr button:disabled{opacity:.35;cursor:default}
+.pgr.a-span{gap:8px} .pgr.a-span span{font-size:inherit} .pgr.a-span button{min-height:36px}
+.a-hd b.md{display:block;margin-inline:-9px;transform:scaleX(.78)} /* 「1/25」「12/1」など長い日付は、少し細くしてマスにおさめる */
+@media (orientation:landscape) and (max-height:500px) and (max-width:760px){ #ph-screen .aki-types .chip .n{display:none} }
+.pgr.a-pg{justify-content:space-between}
 .rc-wk,.rc-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
 .rc-wk div{text-align:center;font-size:12px;color:var(--mute);padding-bottom:4px}
 .rc-wk .sun{color:var(--a-sun)} .rc-wk .sat{color:var(--a-sat)}
@@ -813,6 +824,7 @@ input[type="search"]::-webkit-search-decoration{-webkit-appearance:none}
   .rmodal .rc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
   .rmodal .rc > *{grid-column:1 / -1}
   .rmodal .rc > .rc-cal{grid-column:auto}
+  .rmodal .pgr.btm{display:none} /* 横に並ぶときは、上の「前へ・次へ」だけ */
   .rmodal .rc-grid .gone{display:block} .rmodal .rc-grid .rc-d.gone{display:flex}
 }
 
@@ -1093,6 +1105,7 @@ input[type="search"]::-webkit-search-decoration{-webkit-appearance:none}
   .minna .rc-d.half button{width:34px}
   .minna .rc > *{grid-column:1 / -1}
   .minna .rc > .rc-cal{grid-column:auto}
+  .minna .pgr.btm{display:none}
   .minna .ngrid{grid-template-columns:repeat(5,1fr)}
   .minna .toast{bottom:40px;font-size:20px}
   .minna .asheet{max-width:640px;padding:26px;gap:16px;font-size:19px}
@@ -1108,6 +1121,7 @@ input[type="search"]::-webkit-search-decoration{-webkit-appearance:none}
   .minna .a-ptabs button{min-height:50px;font-size:20px}
   .minna .a-ptabs button .n{font-size:15px}
   .minna .a-span,.minna .a-legend{font-size:17px}
+  .minna .pgr.a-span button{min-height:46px;font-size:17px}
   .minna .aki.is-pc .a-grid{--namew:274px;--rowh:86px}
   .minna .aki.is-pc .a-corner,.minna .aki.is-pc .a-hd{height:56px;font-size:15px}
   .minna .aki.is-pc .a-hd b{font-size:21px}

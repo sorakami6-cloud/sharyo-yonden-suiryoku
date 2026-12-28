@@ -36,7 +36,7 @@ const db = initializeFirestore(fbApp, { localCache: persistentLocalCache({ tabMa
 const storage = getStorage(fbApp);
 
 /* ---------- 定数 ---------- */
-const APP_VERSION = "36"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
+const APP_VERSION = "37"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
 const TYPES = ["トラック", "バン", "普通車"];
 const SHOP_NAME = COMPANY.shopName || "整備工場"; // 整備工場の名前。専用ページは shop/
 // 見本か。見本では、サンプルの車も空き表・整備工場の画面に出す（会社用では出さない）
@@ -571,8 +571,9 @@ function resList(v) {
 }
 
 /* ---------- 空き表（縦に車・横に今日から4週間。スマホの「📅 空き表」タブと PC の「空き表」タブ） ---------- */
-const AKI_DAYS = 28;
-const akiUi = { type: TYPES.includes(lsGet("yonden_aki_type")) ? lsGet("yonden_aki_type") : "all" }; // 種類の絞り込み
+const AKI_DAYS = 28, AKI_MAX = 12; // AKI_MAX：「次へ」で進められる回数（4週間ずつ、約1年先まで）
+const akiStart = () => addDays(today(), akiUi.page * AKI_DAYS); // いま表に出ている最初の日
+const akiUi = { type: TYPES.includes(lsGet("yonden_aki_type")) ? lsGet("yonden_aki_type") : "all", page: 0 }; // 種類の絞り込み
 const AKI_KIND = { use: "予約・使用中", fix: "修理中", insp: "車検中" };
 // 表に出す車：廃車・隠している車・専用車両・サンプルの車は出さない（見本 sharyo-demo ではサンプルの車も出す）。種類ごと（トラック／バン／普通車）に並べる
 const akiCars = () => shown().filter(v => !v.owner && (DEMO || !v.sample))
@@ -599,7 +600,7 @@ function akiHtml(pc) {
   if (!S.ready) return `<div class="loading">読み込み中…</div>`;
   const all = akiCars();
   if (!all.length) return `<div class="empty">表に出せる車がありません</div>`;
-  const N = AKI_DAYS, td = today(), di = s => Math.round((parse(s) - td) / 86400000);
+  const N = AKI_DAYS, td = akiStart(), now = !akiUi.page, di = s => Math.round((parse(s) - td) / 86400000);
   const cars = all.filter(v => akiUi.type === "all" || v.type === akiUi.type);
   const blocks = akiBlocks(cars);
   const days = Array.from({ length: N }, (_, i) => addDays(td, i));
@@ -615,12 +616,12 @@ function akiHtml(pc) {
   const corner = `<div class="a-corner">車</div>`, cnth = `<div class="a-cnth">空き台数</div>`;
   const hds = days.map((d, i) => {
     const w = d.getDay();
-    return `<div class="a-hd${redDay(d) ? " sun" : w === 6 ? " sat" : ""}${i === 0 ? " today" : ""}"><b>${d.getDate() === 1 && i ? `${d.getMonth() + 1}/1` : d.getDate()}</b>${i === 0 ? "今日" : DOW[w]}</div>`;
+    return `<div class="a-hd${redDay(d) ? " sun" : w === 6 ? " sat" : ""}${i === 0 && now ? " today" : ""}"><b${(i === 0 && !now) || (d.getDate() === 1 && i && d.getMonth() > 8) ? ` class="md"` : ""}>${(d.getDate() === 1 && i) || (i === 0 && !now) ? fmt(ymd(d)) : d.getDate()}</b>${i === 0 && now ? "今日" : DOW[w]}</div>`;
   }).join("");
-  const cnts = days.map((d, i) => `<div class="a-cnt${cars.length - busy[i] <= low ? " low" : ""}${i === 0 ? " today" : ""}">${cars.length - busy[i]}</div>`).join("");
+  const cnts = days.map((d, i) => `<div class="a-cnt${cars.length - busy[i] <= low ? " low" : ""}${i === 0 && now ? " today" : ""}">${cars.length - busy[i]}</div>`).join("");
   // 日の枠：50台×28日でもスマホで重くならないよう、1台＝1つの行にして、土日・今日の色と区切り線は背景で描く
   // （押した日は、押した位置から計算する）
-  const bg = days.map((d, i) => `${i === 0 ? "var(--a-today)" : d.getDay() % 6 === 0 || redDay(d) ? "var(--a-wkend)" : "transparent"} calc(var(--dayw) * ${i}) calc(var(--dayw) * ${i + 1})`).join(",");
+  const bg = days.map((d, i) => `${i === 0 && now ? "var(--a-today)" : d.getDay() % 6 === 0 || redDay(d) ? "var(--a-wkend)" : "transparent"} calc(var(--dayw) * ${i}) calc(var(--dayw) * ${i + 1})`).join(",");
   akiList = [];
   let grp = "";
   const names = [], tracks = []; // 左の車の列・横に動く日の行（同じ順に並べる）
@@ -656,10 +657,10 @@ function akiHtml(pc) {
   const top = pc
     ? `<div class="a-bar"><div class="a-ptabs">${types.map(([k, l]) =>
         `<button class="${akiUi.type === k ? "on" : ""}" data-act="akiType" data-val="${k}" aria-pressed="${akiUi.type === k}">${l}<span class="n">${n(k)}台</span></button>`).join("")}</div>
-        <span class="a-span">${dayLabel(ymd(td))}から4週間</span>${legend}</div>`
+        ${pager("akiPage", akiUi.page, AKI_MAX, `${dayLabel(ymd(td))}から4週間`, "a-span")}${legend}</div>`
     : `<div class="chips four aki-types">${types.map(([k, l]) =>
         `<button class="chip ${akiUi.type === k ? "on" : ""}" data-act="akiType" data-val="${k}">${l}<span class="n">${n(k)}台</span></button>`).join("")}</div>
-      ${legend}<p class="a-rot">📱 スマホを横向きにすると、もっと多くの日が見られます</p>`;
+      ${legend}${pager("akiPage", akiUi.page, AKI_MAX, `${fmt(ymd(td))}〜${fmt(ymd(days[N - 1]))}`, "a-pg")}<p class="a-rot">📱 スマホを横向きにすると、もっと多くの日が見られます</p>`;
   return `<div class="aki${pc ? " is-pc" : ""}">
     ${top}
     ${board}
@@ -721,7 +722,7 @@ function akiShowBlock(b) {
 }
 function akiShowCell(vid, i) {
   const v = byId(vid); if (!v) return;
-  const d = ymd(addDays(today(), Number(i)));
+  const d = ymd(addDays(akiStart(), Number(i)));
   const slots = busySlots(v), f = freeHalf(slots, d), no = blockedDays(v, slots).has(d); // 午前か午後だけ空いている日もある（版35）
   openSheet(`<h3>${no ? "この日は予約できません" : f ? `この日は${HALF[f]}だけ空いています` : "この日は空いています"}</h3>${akiCarHead(v)}<p><b>${dayLabel(d)}${f ? ` ${HALF[f]}` : ""}</b></p>
     ${no ? "" : `<button type="button" class="abtn go" data-act="akiReserve" data-id="${v.id}" data-val="${d}">この車を予約する</button>`}`);
@@ -833,7 +834,10 @@ function formRanges(slots, f = form) {
 const multi = () => form.mode === "multi"; // 予約カレンダーの選び方：続けて（借りる日→返す日）／飛び飛び（1日ずつ）
 // 予約画面のカレンダー（今月から3か月分。版36で2か月→3か月）。広い画面は横に3つ、スマホは縦に並べる
 // スマホは長くなりすぎないよう、もう過ぎた週（gone）は出さない
-const RC_MONTHS = 3;
+const RC_MONTHS = 3, RC_MAX = 10; // RC_MAX：「次へ」で進められる月の数（約1年先まで。busySlots が見る400日の中におさめる）
+// 小さな「‹ 前へ」「次へ ›」（予約カレンダーと空き表で使う。版37）
+const pager = (act, at, max, label, cls = "") => `<div class="pgr ${cls}"><button type="button" data-act="${act}" data-val="-1"${at <= 0 ? " disabled" : ""}>‹ 前へ</button><span>${label}</span><button type="button" data-act="${act}" data-val="1"${at >= max ? " disabled" : ""}>次へ ›</button></div>`;
+const monthsTo = s => { const a = today(), b = parse(s); return (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth(); };
 function rangeMonth(y, m, blocked, slots) {
   const first = new Date(y, m, 1); y = first.getFullYear(); m = first.getMonth(); // 12月の「来月」（m＝12）は、次の年の1月に直す（版32）
   const t = ymd(today()), n = new Date(y, m + 1, 0).getDate(), e = form.e || form.s;
@@ -886,6 +890,8 @@ function pickHalf(n, h) {
   render();
 }
 function rangePicker(v) {
+  const at = form.m || 0, mon = i => { const d = new Date(today().getFullYear(), today().getMonth() + at + i, 1); return `${d.getMonth() + 1}月`; };
+  const nav = c => pager("rcMonth", at, RC_MAX, `${mon(0)}〜${mon(RC_MONTHS - 1)}`, c);
   const td = today(), slots = busySlots(v), blocked = blockedDays(v, slots), e = form.e || form.s;
   const box = (lb, val, empty, on) => `<div class="rc-box${on ? " on" : ""}"><span class="lb">${lb}</span><span class="v${val ? "" : " empty"}">${val ? dayLabel(val) : empty}</span></div>`;
   const days = [...(form.days || [])].sort(), any = multi() ? days.length > 0 : !!form.s;
@@ -902,7 +908,7 @@ function rangePicker(v) {
     <div class="rc-sum"><p class="rc-days${multi() ? " sub2" : ""}">${sum}</p>
       <button type="button" class="rc-clr" data-act="rcClear"${any || form.rmsg ? "" : " disabled"}>やり直す</button></div>
     ${form.rmsg ? `<p class="rc-msg">${esc(form.rmsg)}</p>` : ""}
-    ${Array.from({ length: RC_MONTHS }, (_, i) => rangeMonth(td.getFullYear(), td.getMonth() + i, blocked, slots)).join("")}
+    ${nav("top")}${Array.from({ length: RC_MONTHS }, (_, i) => rangeMonth(td.getFullYear(), td.getMonth() + at + i, blocked, slots)).join("")}${nav("btm")}
     <div class="rc-legend"><span><i class="rc-on"></i>選んだ日</span><span><i class="rc-today"></i>今日</span><span><s>12</s>＝予約・車検・修理で使えない日</span></div>
   </div>`;
 }
@@ -941,6 +947,7 @@ function openReserve(vid, day, back = { name: "list", restore: true }) {
   if (day) {
     const slots = busySlots(v), why = blockedDays(v, slots).get(day);
     if (day < ymd(today())) { /* 過ぎた日は入れない */ } else if (why) form.rmsg = `${dayLabel(day)} は${BLOCK_IS[why]}`; else startDay(day, freeHalf(slots, day));
+    const far = monthsTo(day); if (far >= RC_MONTHS) form.m = Math.min(RC_MAX, far); // 先の日から開いたら、その月が見えるように
   }
   if (ui.view === "phone" || MINNA) go({ name: "reserve", id: v.id, back });
   else { ui.pcRes = v.id; render(); }
@@ -2993,12 +3000,14 @@ document.addEventListener("click", e => {
     case "pickWho": form.who = val; form.picking = false; form.err = ""; render(); break;
     case "reserve": { const v = byId(id); if (v) doReserve(v); break; }
     case "rcDay": pickRange(val); break;
+    case "rcMonth": if (!form.busy) { form.m = Math.max(0, Math.min(RC_MAX, (form.m || 0) + Number(val))); render(); } break; // カレンダーの前へ・次へ
     case "rcHalf": pickHalf(val[0], val.slice(1)); break; // 午前・午後
     case "rcClear": if (!form.busy) { form.s = form.e = form.h1 = form.h2 = null; form.auto = false; form.days = []; form.rmsg = ""; form.err = ""; render(); } break;
     // 続けて／飛び飛び を切り替えたら、選んでいた日はいったん消す
     case "rcMode": if (!form.busy && (val === "multi") !== multi()) { form.mode = val; form.s = form.e = form.h1 = form.h2 = null; form.auto = false; form.days = []; form.rmsg = ""; form.err = ""; render(); } break;
     case "pcPage": if (val === "cars") { setTab("cars"); break; } pcUi.page = val; savePcUi(); render(); break;
     case "akiType": akiUi.type = val; if (!MINNA) lsSet("yonden_aki_type", val); render(); break;
+    case "akiPage": { akiUi.page = Math.max(0, Math.min(AKI_MAX, akiUi.page + Number(val))); const p = scrollPos(); render(); setScrollPos({ ...p, left: 0 }); break; } // 空き表の前へ・次へ（横は左はしから）
     case "akiBlk": akiShowBlock(akiList[Number(val)]); break;
     case "akiCell": { const r = el.getBoundingClientRect(), i = Math.floor((e.clientX - r.left) / (r.width / AKI_DAYS)); if (i >= 0 && i < AKI_DAYS) akiShowCell(id, i); break; }
     case "akiCar": akiShowCar(id); break;
@@ -3286,7 +3295,7 @@ function minnaCarBtns(v) {
 function minnaHome() {
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   closeViewer(); closeWho(); closeModal(); $("toast").hidden = true;
-  ui.filter = ui.tfilter = "all"; akiUi.type = "all"; detMonth = 0; ckUi.ym = ymOf(ymd(today()));
+  ui.filter = ui.tfilter = "all"; akiUi.type = "all"; akiUi.page = 0; detMonth = 0; ckUi.ym = ymOf(ymd(today()));
   ui.tab = "aki"; pcUi.page = "aki"; go({ name: "list" });
   const a = akiScroller(); if (a) setScrollPos({ aki: true, top: 0, left: 0 });
 }
