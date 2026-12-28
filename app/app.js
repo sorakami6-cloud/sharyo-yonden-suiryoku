@@ -36,7 +36,7 @@ const db = initializeFirestore(fbApp, { localCache: persistentLocalCache({ tabMa
 const storage = getStorage(fbApp);
 
 /* ---------- 定数 ---------- */
-const APP_VERSION = "34"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
+const APP_VERSION = "35"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
 const TYPES = ["トラック", "バン", "普通車"];
 const SHOP_NAME = COMPANY.shopName || "整備工場"; // 整備工場の名前。専用ページは shop/
 // 見本か。見本では、サンプルの車も空き表・整備工場の画面に出す（会社用では出さない）
@@ -94,6 +94,20 @@ const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 
 const fmt = s => { const d = parse(s); return `${d.getMonth() + 1}/${d.getDate()}`; };
 const jp = s => { const d = parse(s); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`; };
 const DOW = "日月火水木金土";
+/* 予約の「午前・午後」（版35。入れなくてもよい）：借りる日＝fromHalf、返す日＝toHalf。"am"／"pm"、入っていなければその日は1日
+   1日だけの予約は、両方に同じものが入る。くらべるときは「日付＋a（午前）／b（午後）」の文字にする */
+const HALF = { am: "午前", pm: "午後" };
+const nowHalf = () => (new Date().getHours() < 12 ? "am" : "pm");
+const kFrom = r => r.from + (r.fromHalf === "pm" ? "b" : "a");
+const kTo = r => r.to + (r.toHalf === "am" ? "a" : "b");
+const resStarted = r => kFrom(r) <= ymd(today()) + (nowHalf() === "am" ? "a" : "b"); // もう始まった予約か（今日の午後からの予約は、12時から）
+const byStart = (a, b) => (kFrom(a) > kFrom(b) ? 1 : kFrom(a) < kFrom(b) ? -1 : 0);
+const byEnd = (a, b) => (kTo(a) > kTo(b) ? 1 : kTo(a) < kTo(b) ? -1 : 0);
+const oneHalf = r => (r.from === r.to && r.fromHalf === r.toHalf && HALF[r.fromHalf] ? r.fromHalf : ""); // 1日だけで、午前だけ・午後だけ
+const withHalf = (s, h, f = fmt) => f(s) + (HALF[h] ? ` ${HALF[h]}` : "");
+const startText = (r, f) => withHalf(r.from, r.fromHalf, f);
+const endText = (r, f) => withHalf(r.to, r.toHalf, f);
+const spanText = (r, f, sep = "〜") => (oneHalf(r) ? startText(r, f) : `${startText(r, f)}${sep}${endText(r, f)}`);
 const daysTo = s => Math.round((parse(s) - today()) / 86400000);
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 保存できなくても動く */ } };
@@ -135,17 +149,14 @@ function saveMe(n) {
 const active = () => S.vehicles.filter(v => !v.retired);
 const byId = id => S.vehicles.find(v => v.id === id);
 function currentUse(v) {
-  const t = ymd(today());
   // 返却予定を過ぎても返却していなければ使用中（返却待ち）。いちばん早く終わる予定のものを使う
-  return S.reservations.filter(r => r.vehicleId === v.id && !r.returnedAt && r.from <= t)
-    .sort((a, b) => (a.to > b.to ? 1 : a.to < b.to ? -1 : 0))[0] || null;
+  return S.reservations.filter(r => r.vehicleId === v.id && !r.returnedAt && resStarted(r)).sort(byEnd)[0] || null;
 }
 // 返却予定を過ぎて、まだ返却していない予約
 const isOverdue = r => !!r && !r.returnedAt && r.to < ymd(today());
 function fixRepair(v) { return S.repairs.find(r => r.vehicleId === v.id && r.status === "in_repair") || null; }
 function nextRes(v) {
-  const t = ymd(today());
-  return S.reservations.filter(r => r.vehicleId === v.id && !r.returnedAt && r.from > t).sort((a, b) => (a.from > b.from ? 1 : -1))[0] || null;
+  return S.reservations.filter(r => r.vehicleId === v.id && !r.returnedAt && !resStarted(r)).sort(byStart)[0] || null;
 }
 // 優先順：車検中 → 修理中 → 使用中 → 空き（廃車は一覧に出さない）
 function status(v) { return v.inspection ? "insp" : fixRepair(v) ? "fix" : (currentUse(v) ? "use" : "free"); }
@@ -226,9 +237,9 @@ function shakenText(v) { const d = daysTo(v.shakenDate); return d < 0 ? `${-d}�
 function bandExtra(v, st, use) {
   if (st === "insp") return `<span class="period">${inspText(v.inspection)}</span>`;
   if (use && isOverdue(use)) return `<span class="period">返却予定を過ぎています</span>`;
-  if (use) return `<span class="period">${fmt(use.from)}〜${fmt(use.to)}</span>`;
+  if (use) return `<span class="period">${spanText(use)}</span>`;
   const next = nextRes(v);
-  if (st !== "fix" && next) return `<span class="period"><small>次の予約</small>${fmt(next.from)}〜</span>`;
+  if (st !== "fix" && next) return `<span class="period"><small>次の予約</small>${oneHalf(next) ? startText(next) : `${startText(next)}〜`}</span>`;
   return "";
 }
 // 整備工場が修理で預かっている：例「整備工場預かり 10/1〜（戻り予定 10/5）」
@@ -471,7 +482,7 @@ function detail(v) {
     ["状態", `<span class="status-pill ${statusView(v, st, use).cls}">${esc(statusView(v, st, use).label)}</span>${insp ? `<div class="insnote">${inspText(v.inspection)}</div>` : ""}`],
     use ? ["使っている人", esc(use.who) + "さん"] : null,
     use ? ["現場", esc(use.site)] : null,
-    use ? ["いつまで", isOverdue(use) ? `<span class="warn">${fmt(use.to)} まで（返却予定を過ぎています）</span>` : `${fmt(use.to)} まで`] : null,
+    use ? ["いつまで", isOverdue(use) ? `<span class="warn">${fmt(use.to)} まで（返却予定を過ぎています）</span>` : `${endText(use)} まで`] : null,
     !use && !insp && !(fix && fix.shop) ? ["置いてある場所", esc(lotOf(v))] : null, // 整備工場預かり中は出さない
     fix ? ["修理", `<span class="warn">${esc(repairText(fix))}</span>${fix.shop ? `<div class="insnote shopnote">${shopText(fix)}</div>` : ""}`] : null,
     [insp ? "車検満了日" : "車検", `<span class="${shakenClass(v) ? "warn" : ""}">${jp(v.shakenDate)}（${shakenText(v)}）</span>`],
@@ -509,16 +520,18 @@ function calendar(v) {
   });
   // 空いている日（今日から先）を押すと予約、予約の日（オレンジ）を押すと誰がいつまで使うか。過去の日は押せない
   // 車検中・修理中の日は紫・赤にして、押すと予約できない理由を出す
-  const t = ymd(td), bd = blockedDays(v), can = canReserve(v), seen = new Set();
+  const t = ymd(td), slots = busySlots(v), bd = blockedDays(v, slots), can = canReserve(v), seen = new Set();
   let cells = [..."日月火水木金土"].map(d => `<div class="d dow">${d}</div>`).join("");
   for (let i = 0; i < first.getDay(); i++) cells += `<div class="d blank"></div>`;
   for (let d = 1; d <= last.getDate(); d++) {
     const k = ymd(new Date(y, m, d)), r = resOn.get(k), why = bd.get(k);
     const cls = r ? "use" : why === "車検" ? "insp" : why === "修理" ? "fix" : "";
     if (cls) seen.add(cls);
-    const c = `d ${cls}${k === t ? " today" : ""}`;
+    // 午前だけ・午後だけ空いている日は、半分だけオレンジ（版35）
+    const fh = r && k >= t ? freeHalf(slots, k) : "", more = r && k >= t && (fh || resOnDay(v.id, k).length > 1);
+    const c = `d ${cls}${fh ? ` free-${fh}` : ""}${k === t ? " today" : ""}`;
     cells += k < t ? `<div class="${c}">${d}</div>`
-      : r ? `<button type="button" class="${c}" data-act="detRes" data-val="${r.id}" aria-label="${dayLabel(k)} ${esc(r.who)}さんの予約">${d}</button>`
+      : r ? `<button type="button" class="${c}" data-act="detRes" data-val="${r.id}"${more ? ` data-day="${k}"` : ""} aria-label="${dayLabel(k)} ${esc(r.who)}さんの予約${fh ? `（${HALF[fh]}は空き）` : ""}">${d}</button>`
       : can ? `<button type="button" class="${c}" data-act="detDay" data-id="${v.id}" data-val="${k}" aria-label="${dayLabel(k)}${why ? `（${why}）` : " 空き"}">${d}</button>`
       : `<div class="${c}">${d}</div>`;
   }
@@ -531,6 +544,15 @@ function calendar(v) {
 // 返却予定を過ぎて返していない予約がある車：予約画面とカレンダーの上に1行の注意
 const lateWarn = v => (S.reservations.some(r => r.vehicleId === v.id && isOverdue(r)) ? `<p class="latewarn">⚠ この車は今、返却が遅れています</p>` : "");
 // 車の詳しい画面のカレンダーで日を押したとき：空いていれば予約の画面（押した日が借りる日）、使えない日は理由を出す
+// その日にかかっている予約（早い順）
+const resOnDay = (vid, day) => S.reservations.filter(r => r.vehicleId === vid && !r.returnedAt && r.from <= day && day <= effTo(r)).sort(byStart);
+// 半分だけ空いている日・午前と午後で別の人の日を押したとき：その日の予約を全部出し、空いている方は予約できるように
+function detShowHalf(vid, day) {
+  const v = byId(vid); if (!v) return;
+  const f = freeHalf(busySlots(v), day);
+  openSheet(`<h3>${dayLabel(day)}の予約</h3>${akiCarHead(v)}${resOnDay(vid, day).map(r => `<p><b>${spanText(r, dayLabel, " 〜 ")}</b><br>${esc(r.who)}さん → ${esc(r.site)}</p>`).join("")}
+    ${f && canReserve(v) ? `<button type="button" class="abtn go" data-act="halfReserve" data-id="${v.id}" data-val="${day}">${HALF[f]}を予約する</button>` : ""}`);
+}
 function detPickDay(vid, day) {
   const v = byId(vid); if (!v || day < ymd(today())) return;
   const why = blockedDays(v).get(day);
@@ -542,8 +564,7 @@ function detPickDay(vid, day) {
 
 // この車のこれからの予約（使用中は除く）。取り消せるものには「取り消す」
 function resList(v) {
-  const t = ymd(today());
-  const list = S.reservations.filter(r => r.vehicleId === v.id && !r.returnedAt && r.from > t).sort((a, b) => (a.from > b.from ? 1 : -1));
+  const list = S.reservations.filter(r => r.vehicleId === v.id && !r.returnedAt && !resStarted(r)).sort(byStart);
   if (!list.length) return "";
   return `<div class="reslist"><h3>この車の予約</h3>${list.map(r => `<div class="resrow"><div class="grow"><b>${rangeText(r)}</b><span>${esc(r.who)}さん　${esc(r.site)}</span></div>
     ${canCancel(r) ? `<button class="btn ghost small" data-act="cancelRes" data-id="${r.id}">取り消す</button>` : ""}</div>`).join("")}</div>`;
@@ -611,8 +632,11 @@ function akiHtml(pc) {
       const s = di(b.from), e = di(b.to); if (e < 0 || s >= N) return;
       const ix = akiList.push(b) - 1;
       const main = b.k === "use" ? b.r.who : b.k === "fix" ? "修理" : "車検";
-      const sub = pc ? (b.k === "use" ? b.r.site : b.k === "fix" && b.rep.shop ? `${b.rep.shop.shop || SHOP_NAME}預かり` : "") : "";
-      t += `<button class="a-blk ${b.k}${b.late ? " late" : ""}${s < 0 ? " cont-l" : ""}${e >= N ? " cont-r" : ""}" style="grid-column:${Math.max(s, 0) + 1} / ${Math.min(e, N - 1) + 2}" data-act="akiBlk" data-val="${ix}"><span>${b.late ? `<i class="lt">遅れ</i>` : ""}${esc(main)}</span>${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
+      // 午前だけ・午後だけ：1日のマスの左半分・右半分に、名前をたてに書く。続けての予約は、始まり・終わりを半分だけ短くする（版35）
+      const hv = b.k === "use" && !b.late ? oneHalf(b.r) : "";
+      const hc = hv ? ` hv ${hv}${main.length > 4 ? " lg" : ""}` : b.k !== "use" ? "" : `${b.r.fromHalf === "pm" && s >= 0 ? " from-pm" : ""}${b.r.toHalf === "am" && !b.late && e < N ? " to-am" : ""}`;
+      const sub = pc && !hv ? (b.k === "use" ? b.r.site : b.k === "fix" && b.rep.shop ? `${b.rep.shop.shop || SHOP_NAME}預かり` : "") : "";
+      t += `<button class="a-blk ${b.k}${b.late ? " late" : ""}${s < 0 ? " cont-l" : ""}${e >= N ? " cont-r" : ""}${hc}"${hv ? ` aria-label="${HALF[hv]} ${esc(main)}さん"` : ""} style="grid-column:${Math.max(s, 0) + 1} / ${Math.min(e, N - 1) + 2}" data-act="akiBlk" data-val="${ix}"><span>${b.late ? `<i class="lt">遅れ</i>` : ""}${esc(main)}</span>${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
     });
     tracks.push(t + `</div>`);
   });
@@ -681,8 +705,8 @@ function akiShowBlock(b) {
   const t = ymd(today());
   if (b.k === "use") {
     const r = b.r, v = byId(r.vehicleId); if (!v) return;
-    openSheet(`<h3>${b.late ? "返却遅れ" : AKI_KIND.use}</h3>${akiCarHead(v)}<p><b>${dayLabel(r.from)} 〜 ${dayLabel(r.to)}</b></p>
-      ${b.late ? `<p class="a-late">返却予定日を過ぎていますが、まだ返されていません</p>` : ""}<p>${esc(r.who)}さん → ${esc(r.site)}</p>${MINNA && r.from <= t ? minnaCarBtns(v) : ""}`);
+    openSheet(`<h3>${b.late ? "返却遅れ" : AKI_KIND.use}</h3>${akiCarHead(v)}<p><b>${spanText(r, dayLabel, " 〜 ")}</b></p>
+      ${b.late ? `<p class="a-late">返却予定日を過ぎていますが、まだ返されていません</p>` : ""}<p>${esc(r.who)}さん → ${esc(r.site)}</p>${MINNA && resStarted(r) ? minnaCarBtns(v) : ""}`);
   } else if (b.k === "fix") {
     const r = b.rep, v = byId(r.vehicleId); if (!v) return;
     const until = r.shop && r.shop.until;
@@ -698,8 +722,9 @@ function akiShowBlock(b) {
 function akiShowCell(vid, i) {
   const v = byId(vid); if (!v) return;
   const d = ymd(addDays(today(), Number(i)));
-  openSheet(`<h3>この日は空いています</h3>${akiCarHead(v)}<p><b>${dayLabel(d)}</b></p>
-    <button type="button" class="abtn go" data-act="akiReserve" data-id="${v.id}" data-val="${d}">この車を予約する</button>`);
+  const slots = busySlots(v), f = freeHalf(slots, d), no = blockedDays(v, slots).has(d); // 午前か午後だけ空いている日もある（版35）
+  openSheet(`<h3>${no ? "この日は予約できません" : f ? `この日は${HALF[f]}だけ空いています` : "この日は空いています"}</h3>${akiCarHead(v)}<p><b>${dayLabel(d)}${f ? ` ${HALF[f]}` : ""}</b></p>
+    ${no ? "" : `<button type="button" class="abtn go" data-act="akiReserve" data-id="${v.id}" data-val="${d}">この車を予約する</button>`}`);
 }
 function akiShowCar(vid) {
   const v = byId(vid); if (!v) return;
@@ -712,10 +737,11 @@ const SITE_OTHER = "__other";
 const plateText = v => `${esc(v.plateArea)} ${esc(v.plateClass)} ${esc(v.plateKana)} ${esc(v.plateNum)}`;
 // 同じ車で日付が重なる予約（返却済みは除く）。返却予定を過ぎて返していない予約は今日まで（明日からは予約できる）
 const effTo = r => { const t = ymd(today()); return !r.returnedAt && r.to < t ? t : r.to; };
-const findClash = (list, vid, from, to) => list.find(r => r.vehicleId === vid && !r.returnedAt && !r.canceled && r.from <= to && from <= effTo(r)) || null;
+const kEff = r => { const e = effTo(r); return e !== r.to ? `${e}b` : kTo(r); };
+const findClash = (list, vid, g) => list.find(r => r.vehicleId === vid && !r.returnedAt && !r.canceled && kFrom(r) <= kTo(g) && kFrom(g) <= kEff(r)) || null;
 const clashMsg = r => (effTo(r) !== r.to
   ? `この車は返却予定（${fmt(r.to)}）を過ぎて、まだ返却されていません（${r.who}さん）。今日は予約できません（明日からなら予約できます）`
-  : `その日は予約が入っています：${fmt(r.from)}〜${fmt(r.to)} ${r.who}さん（${r.site}）`);
+  : `その日は予約が入っています：${spanText(r)} ${r.who}さん（${r.site}）`);
 class ClashError extends Error {}
 // 車検中の期間：出した日〜戻り予定日（戻り予定日がない・過ぎても戻していなければ今日まで）
 function inspBlock(v) {
@@ -734,9 +760,9 @@ const repairsOf = v => S.repairs.filter(r => r.vehicleId === v.id && r.status ==
 const repairClash = (v, from, to) => repairsOf(v).map(repairBlock).some(b => from <= b.to && b.from <= to);
 const inspClash = (v, from, to) => { const b = inspBlock(v); return !!b && from <= b.to && b.from <= to; };
 const inspMsg = v => `この車は車検中です${v.inspection.until ? `（戻り予定 ${fmt(v.inspection.until)}）` : ""}。その日は予約できません`;
-const rangeText = r => (r.from === r.to ? fmt(r.from) : `${fmt(r.from)}〜${fmt(r.to)}`);
+const rangeText = r => (r.from === r.to && !oneHalf(r) ? fmt(r.from) : spanText(r));
 // 取り消せるのは、まだ始まっていない予約。スマホは予約した本人（使う人か予約した人）、PC（広い画面）は全部
-const canCancel = r => !MINNA && r.from > ymd(today()) && (wide.matches || (!!ME && (r.who === ME || r.createdBy === ME)));
+const canCancel = r => !MINNA && !resStarted(r) && (wide.matches || (!!ME && (r.who === ME || r.createdBy === ME)));
 function cancelReservation(id) {
   const r = S.reservations.find(x => x.id === id); if (!r) return;
   if (!canCancel(r)) { toast("この予約は取り消せません"); return; }
@@ -748,16 +774,38 @@ function cancelReservation(id) {
   toast("予約を取り消しました");
 }
 // この車で予約できない日（日付 → 理由）：ほかの予約・使用中（返却が遅れている予約は今日まで）・車検中・修理中。今日より前は見ない
-function blockedDays(v) {
+// busySlots：日付 → { am: 理由, pm: 理由 }（午前・午後に分けて見る。版35）
+function busySlots(v) {
   const map = new Map(), t = ymd(today()), limit = ymd(addDays(today(), 400));
-  const put = (from, to, why) => {
-    for (let d = parse(from < t ? t : from); ymd(d) <= to && ymd(d) <= limit; d.setDate(d.getDate() + 1)) if (!map.has(ymd(d))) map.set(ymd(d), why);
+  const put = (from, to, why, fh, th) => {
+    for (let d = parse(from < t ? t : from); ymd(d) <= to && ymd(d) <= limit; d.setDate(d.getDate() + 1)) {
+      const k = ymd(d), o = map.get(k) || {}; map.set(k, o);
+      if (!(k === from && fh === "pm")) o.am = o.am || why;
+      if (!(k === to && th === "am")) o.pm = o.pm || why;
+    }
   };
-  S.reservations.filter(r => r.vehicleId === v.id && !r.returnedAt).forEach(r => put(r.from, effTo(r), "予約"));
+  S.reservations.filter(r => r.vehicleId === v.id && !r.returnedAt).forEach(r => put(r.from, effTo(r), "予約", r.fromHalf, effTo(r) === r.to ? r.toHalf : null));
   const ib = inspBlock(v); if (ib) put(ib.from, ib.to, "車検");
   repairsOf(v).forEach(r => { const b = repairBlock(r); put(b.from, b.to, "修理"); });
+  const o = map.get(t); if (o && o.pm && !o.am && nowHalf() === "pm") o.am = o.pm; // 今日の午前はもう過ぎたので、午後がうまっていれば今日は使えない
   return map;
 }
+// 1日まるごと使えない日（日付 → 理由）
+function blockedDays(v, slots = busySlots(v)) {
+  const out = new Map(); slots.forEach((o, k) => { if (o.am && o.pm) out.set(k, o.am); }); return out;
+}
+// 半分だけ空いている日：空いている方（"am"／"pm"）。1日空き・1日うまりなら ""
+const freeHalf = (slots, k) => { const o = slots.get(k); return !o || (o.am && o.pm) ? "" : o.am ? "pm" : "am"; };
+// この予約が、うまっている午前・午後にかかるか（最初に当たった日と、午前か午後か）
+function slotHit(slots, g) {
+  for (let d = parse(g.from); ymd(d) <= g.to; d.setDate(d.getDate() + 1)) {
+    const k = ymd(d), o = slots.get(k); if (!o) continue;
+    if (o.am && !(k === g.from && g.fromHalf === "pm")) return { k, h: "am", why: o.am, all: !!o.pm };
+    if (o.pm && !(k === g.to && g.toHalf === "am")) return { k, h: "pm", why: o.pm, all: !!o.am };
+  }
+  return null;
+}
+const hitText = x => `${dayLabel(x.k)}${x.all ? " " : `の${HALF[x.h]}`}`;
 const BLOCK_IS = { 予約: "ほかの予約が入っています", 車検: "車検中です", 修理: "修理中です" };
 const BLOCK_UPTO = { 予約: "にほかの予約があるので", 車検: "は車検中なので", 修理: "は修理中なので" };
 const spanDays = (a, b) => Math.round((parse(b) - parse(a)) / 86400000) + 1;
@@ -770,18 +818,30 @@ function toRanges(days) {
   });
   return out;
 }
+const isSpan = () => !multi() && !!form.s && !!form.e && form.e !== form.s; // 2日以上続けて
+// 画面で選んだ中身を、保存する予約の形にする。午前・午後を選んだ1日ずつの日は、1日ごとの予約にする
+function formRanges(slots, f = form) {
+  const one = (d, h) => ({ from: d, to: d, ...(h ? { fromHalf: h, toHalf: h } : {}) });
+  if (multi()) {
+    const hs = (f.days || []).map(d => [d, freeHalf(slots, d) || f.h1 || ""]);
+    return [...toRanges(hs.filter(x => !x[1]).map(x => x[0])), ...hs.filter(x => x[1]).map(x => one(...x))].sort(byStart);
+  }
+  if (!f.s) return [];
+  if (!f.e || f.e === f.s) return [one(f.s, f.h1)];
+  return [{ from: f.s, to: f.e, ...(f.h1 ? { fromHalf: f.h1 } : {}), ...(f.h2 ? { toHalf: f.h2 } : {}) }];
+}
 const multi = () => form.mode === "multi"; // 予約カレンダーの選び方：続けて（借りる日→返す日）／飛び飛び（1日ずつ）
 // 予約画面のカレンダー（今月と来月を縦に並べる）
-function rangeMonth(y, m, blocked) {
+function rangeMonth(y, m, blocked, slots) {
   const first = new Date(y, m, 1); y = first.getFullYear(); m = first.getMonth(); // 12月の「来月」（m＝12）は、次の年の1月に直す（版32）
   const t = ymd(today()), n = new Date(y, m + 1, 0).getDate(), e = form.e || form.s;
   const picked = new Set(multi() ? form.days || [] : []);
   let h = `<div class="rc-cal"><h3>${y}年${m + 1}月</h3><div class="rc-wk">${[...DOW].map((w, i) => `<div class="${i === 0 ? "sun" : i === 6 ? "sat" : ""}">${w}</div>`).join("")}</div><div class="rc-grid">`;
   for (let i = 0; i < first.getDay(); i++) h += `<div></div>`;
   for (let d = 1; d <= n; d++) {
-    const dt = new Date(y, m, d), s = ymd(dt), w = dt.getDay(), why = blocked.get(s);
+    const dt = new Date(y, m, d), s = ymd(dt), w = dt.getDay(), why = blocked.get(s), fh = s >= t ? freeHalf(slots, s) : "";
     const c = ["rc-d"]; if (redDay(dt)) c.push("sun"); else if (w === 6) c.push("sat"); // 日曜・祝日は赤、土曜は青
-    if (s < t) c.push("past"); else if (why) c.push("busy");
+    if (s < t) c.push("past"); else if (why) c.push("busy"); else if (fh) c.push("half");
     if (s === t) c.push("today");
     if (multi()) { if (picked.has(s)) c.push("pick"); } // 飛び飛び：1日ずつ緑の丸（間はつながない）
     else {
@@ -789,47 +849,85 @@ function rangeMonth(y, m, blocked) {
       if (s === form.s) c.push("start"); if (form.s && s === e) c.push("end");
     }
     const dis = s < t || !!why;
-    h += `<div class="${c.join(" ")}"${why && s >= t ? ` data-why="${why}"` : ""}><button type="button" data-act="rcDay" data-val="${s}"${dis ? ' aria-disabled="true"' : ""} aria-label="${dayLabel(s)}${why && s >= t ? `（${why}）` : ""}">${d}</button></div>`;
+    h += `<div class="${c.join(" ")}"${why && s >= t ? ` data-why="${why}"` : fh ? ` data-why="${HALF[fh]}空き"` : ""}><button type="button" data-act="rcDay" data-val="${s}"${dis ? ' aria-disabled="true"' : ""} aria-label="${dayLabel(s)}${why && s >= t ? `（${why}）` : fh ? `（${HALF[fh]}だけ空き）` : ""}">${d}</button></div>`;
   }
   return h + `</div></div>`;
 }
+// 「午前」「午後」の2つのボタン（選ばなくてもよい。もう一度押すと消える）。続けて借りるときは、借りる日と返す日に1組ずつ
+function halfPicker(slots) {
+  const span = isSpan(), t = ymd(today());
+  const row = (n, day, lb) => {
+    const cur = form[`h${n}`] || "", o = (day && slots.get(day)) || {};
+    return `<div class="rc-hr">${lb ? `<span class="lb">${lb}</span>` : ""}<div class="rc-hb" role="group" aria-label="${lb || "時間"}">${["am", "pm"].map(h => {
+      const no = !!o[h] || (h === "am" && day === t && nowHalf() === "pm");
+      return `<button type="button" class="${cur === h ? "on" : ""}${no ? " no" : ""}" data-act="rcHalf" data-val="${n}${h}" aria-pressed="${cur === h}"${no ? ' aria-disabled="true"' : ""}>${HALF[h]}</button>`;
+    }).join("")}</div></div>`;
+  };
+  const h = form.h1, note = span || !h ? "選ばないと、その日は1日使う予約になります" : `${HALF[h]}だけの予約です。もう一度押すと消えます`;
+  return `<div class="rc-half${span ? " two" : ""}"><div class="rc-hh"><b>時間</b><span>選ばなくてもOK</span></div>
+    ${span ? row(1, form.s, "借りる日") + row(2, form.e, "返す日") : row(1, multi() ? "" : form.s, "")}
+    <p>${note}</p></div>`;
+}
+// 午前・午後を押したとき。うまっている方・過ぎた方は選べない
+function pickHalf(n, h) {
+  const v = byId(form.vid); if (!v || form.busy) return;
+  const key = `h${n}`, next = form[key] === h ? null : h, slots = busySlots(v), t = ymd(today());
+  form.rmsg = ""; form.err = "";
+  const f = { ...form, [key]: next }, days = multi() ? form.days || [] : [n === "2" ? form.e : form.s];
+  const bad = multi() && next ? days.find(d => freeHalf(slots, d) && freeHalf(slots, d) !== next) : null;
+  const hit = formRanges(slots, f).map(g => slotHit(slots, g)).find(Boolean);
+  if (next === "am" && nowHalf() === "pm" && days.includes(t)) form.rmsg = "今日の午前は、もう過ぎています";
+  else if (bad) form.rmsg = `${dayLabel(bad)}の${HALF[next]}は${BLOCK_IS[slots.get(bad)[next]]}`;
+  else if (hit) form.rmsg = `${hitText(hit)}は${BLOCK_IS[hit.why]}`;
+  else { form[key] = next; form.auto = false; }
+  render();
+}
 function rangePicker(v) {
-  const td = today(), blocked = blockedDays(v), e = form.e || form.s;
+  const td = today(), slots = busySlots(v), blocked = blockedDays(v, slots), e = form.e || form.s;
   const box = (lb, val, empty, on) => `<div class="rc-box${on ? " on" : ""}"><span class="lb">${lb}</span><span class="v${val ? "" : " empty"}">${val ? dayLabel(val) : empty}</span></div>`;
   const days = [...(form.days || [])].sort(), any = multi() ? days.length > 0 : !!form.s;
   const mode = `<div class="rc-mode" role="group" aria-label="日の選び方">${[["range", "続けて"], ["multi", "飛び飛び"]].map(([k, l]) =>
     `<button type="button" class="${(multi() ? "multi" : "range") === k ? "on" : ""}" data-act="rcMode" data-val="${k}" aria-pressed="${(multi() ? "multi" : "range") === k}">${l}</button>`).join("")}</div>`;
   const top = multi()
-    ? `<div class="rc-pick multi"><span class="lb">使う日</span><span class="v${days.length ? "" : " empty"}">${days.length ? `${days.map(dayLabel).join("・")}<b>${days.length}日</b>` : "日を押す（何日でも選べます）"}</span></div>`
+    ? `<div class="rc-pick multi"><span class="lb">使う日</span><span class="v${days.length ? "" : " empty"}">${days.length ? `${days.map(d => withHalf(d, freeHalf(slots, d) || form.h1, dayLabel)).join("・")}<b>${days.length}日</b>` : "日を押す（何日でも選べます）"}</span></div>`
     : `<div class="rc-pick">${box("借りる日", form.s, "日を押す", !form.s)}<span class="rc-arrow">→</span>${box("返す日", form.e, form.s ? "日を押す" : "―", !!form.s && !form.e)}</div>`;
   const sum = multi()
     ? (days.length ? "もう一度押すと外れます" : "使う日を1日ずつ押してください")
     : (form.s ? `${spanDays(form.s, e)}日間${form.e ? "" : "<small>（1日だけなら、このまま予約できます）</small>"}` : "借りる日を押してください");
   return `<div class="rc">
-    ${mode}${top}
+    ${mode}${top}${halfPicker(slots)}
     <div class="rc-sum"><p class="rc-days${multi() ? " sub2" : ""}">${sum}</p>
       <button type="button" class="rc-clr" data-act="rcClear"${any || form.rmsg ? "" : " disabled"}>やり直す</button></div>
     ${form.rmsg ? `<p class="rc-msg">${esc(form.rmsg)}</p>` : ""}
-    ${rangeMonth(td.getFullYear(), td.getMonth(), blocked)}${rangeMonth(td.getFullYear(), td.getMonth() + 1, blocked)}
+    ${rangeMonth(td.getFullYear(), td.getMonth(), blocked, slots)}${rangeMonth(td.getFullYear(), td.getMonth() + 1, blocked, slots)}
     <div class="rc-legend"><span><i class="rc-on"></i>選んだ日</span><span><i class="rc-today"></i>今日</span><span><s>12</s>＝予約・車検・修理で使えない日</span></div>
   </div>`;
 }
 // 日を押したとき：1回目＝借りる日、2回目＝返す日（間に使えない日があれば選べない）
 function pickRange(s) {
   const v = byId(form.vid); if (!v || form.busy) return;
-  const blocked = blockedDays(v), t = ymd(today());
+  const slots = busySlots(v), blocked = blockedDays(v, slots), t = ymd(today()), fh = freeHalf(slots, s);
   form.rmsg = ""; form.err = "";
   if (s < t) return;
   if (blocked.has(s)) form.rmsg = `${dayLabel(s)} は${BLOCK_IS[blocked.get(s)]}`;
+  else if (multi() && fh && form.h1 && fh !== form.h1 && !(form.days || []).includes(s)) form.rmsg = `${dayLabel(s)}の${HALF[form.h1]}は${BLOCK_IS[slots.get(s)[form.h1]]}`;
   else if (multi()) { const d = form.days || []; form.days = d.includes(s) ? d.filter(x => x !== s) : [...d, s]; } // 飛び飛び：押すたびに付ける・外す
-  else if (!form.s || form.e || s < form.s) { form.s = s; form.e = null; }
+  else if (!form.s || form.e || s < form.s) startDay(s, fh);
+  else if (s === form.s) form.e = s;
   else {
-    let hit = null;
-    for (let d = parse(form.s); ymd(d) <= s; d.setDate(d.getDate() + 1)) if (blocked.has(ymd(d))) { hit = ymd(d); break; }
-    if (hit) form.rmsg = `${dayLabel(hit)} ${BLOCK_UPTO[blocked.get(hit)]}、ここまでは選べません`;
-    else form.e = s;
+    const h2 = fh === "am" ? "am" : null; // 返す日の午後がうまっていれば、午前まで
+    const hit = slotHit(slots, { from: form.s, to: s, fromHalf: form.h1, toHalf: h2 });
+    if (hit) form.rmsg = `${hitText(hit)}${BLOCK_UPTO[hit.why]}、ここまでは選べません`;
+    else { form.e = s; form.h2 = h2; }
   }
   render();
+}
+// 借りる日を入れる。半分だけ空いている日は、空いている方を自動で選ぶ（auto：自動で選んだものは、日を変えたら消す）
+function startDay(s, fh) {
+  const t = ymd(today());
+  form.s = s; form.e = null; form.h2 = null;
+  if (fh) { if (form.h1 !== fh) { form.h1 = fh; form.auto = true; } }
+  else if (form.auto || (s === t && form.h1 === "am" && nowHalf() === "pm")) { form.h1 = null; form.auto = false; }
 }
 // 予約の画面を開く（空き表から：その車と、押した日を借りる日に入れて）。スマホは画面、PCは小さな画面で
 function openReserve(vid, day, back = { name: "list", restore: true }) {
@@ -838,8 +936,8 @@ function openReserve(vid, day, back = { name: "list", restore: true }) {
   if (MINNA && !canReserve(v)) { toast(`この車は${v.owner}さん専用です`, "err"); return; }
   resetForm(); form.vid = v.id;
   if (day) {
-    const why = blockedDays(v).get(day);
-    if (day < ymd(today())) { /* 過ぎた日は入れない */ } else if (why) form.rmsg = `${dayLabel(day)} は${BLOCK_IS[why]}`; else form.s = day;
+    const slots = busySlots(v), why = blockedDays(v, slots).get(day);
+    if (day < ymd(today())) { /* 過ぎた日は入れない */ } else if (why) form.rmsg = `${dayLabel(day)} は${BLOCK_IS[why]}`; else startDay(day, freeHalf(slots, day));
   }
   if (ui.view === "phone" || MINNA) go({ name: "reserve", id: v.id, back });
   else { ui.pcRes = v.id; render(); }
@@ -886,14 +984,15 @@ async function doReserve(v) {
   const t = ymd(today());
   const who = form.other ? (form.picking ? "" : (form.who || "")) : ME;
   const site = form.site === SITE_OTHER ? String(form.siteOther || "").trim() : form.site;
-  const ranges = multi() ? toRanges(form.days || []) : (form.s ? [{ from: form.s, to: form.e || form.s }] : []);
+  const ranges = formRanges(busySlots(v));
   let err = "";
   if (!ranges.length) err = multi() ? "使う日を選んでください" : "借りる日を選んでください";
   else if (ranges[0].from < t) err = "過ぎた日は予約できません";
+  else if (nowHalf() === "pm" && ranges.some(g => g.from === t && oneHalf(g) === "am")) err = "今日の午前は、もう過ぎています";
   else if (!who || !site) err = "使う人と現場を選んでください";
   else if (ranges.some(g => inspClash(v, g.from, g.to))) err = inspMsg(v);
   else if (ranges.some(g => repairClash(v, g.from, g.to))) err = "この車は修理中です。その日は予約できません";
-  else { for (const g of ranges) { const c = findClash(S.reservations, v.id, g.from, g.to); if (c) { err = clashMsg(c); break; } } }
+  else { for (const g of ranges) { const c = findClash(S.reservations, v.id, g); if (c) { err = clashMsg(c); break; } } }
   if (err) { form.err = err; render(); return; }
 
   form.err = ""; form.busy = true; render();
@@ -908,10 +1007,10 @@ async function doReserve(v) {
       if (ranges.some(g => inspClash(cur, g.from, g.to))) throw new ClashError(inspMsg(cur));
       const snap = await getDocsFromServer(query(collection(db, "reservations"), where("vehicleId", "==", v.id), where("returnedAt", "==", null)));
       const list = snap.docs.map(d => d.data());
-      for (const g of ranges) { const c = findClash(list, v.id, g.from, g.to); if (c) throw new ClashError(clashMsg(c)); }
+      for (const g of ranges) { const c = findClash(list, v.id, g); if (c) throw new ClashError(clashMsg(c)); }
       tx.update(vref, { resSeq: increment(1), updatedAt: serverTimestamp() });
       // 続いている日ごとに1つの予約。全部まとめて登録する（途中で1つだけ入ることはない）
-      ranges.forEach(g => tx.set(doc(collection(db, "reservations")), { ...base, from: g.from, to: g.to, createdAt: serverTimestamp() }));
+      ranges.forEach(g => tx.set(doc(collection(db, "reservations")), { ...base, ...g, createdAt: serverTimestamp() }));
     });
   } catch (e) {
     console.error(e);
@@ -932,21 +1031,18 @@ async function doReserve(v) {
 const dayLabel = s => { const d = parse(s); return `${d.getMonth() + 1}/${d.getDate()}（${DOW[d.getDay()]}）`; };
 // 自分の予約のうち、始まっていて返却していないもの（返却予定を過ぎたものも含む）
 function myUses() {
-  const t = ymd(today());
-  return S.reservations.filter(r => r.who === ME && !r.returnedAt && r.from <= t && byId(r.vehicleId) && !byId(r.vehicleId).retired)
-    .sort((a, b) => (a.to > b.to ? 1 : a.to < b.to ? -1 : 0));
+  return S.reservations.filter(r => r.who === ME && !r.returnedAt && resStarted(r) && byId(r.vehicleId) && !byId(r.vehicleId).retired).sort(byEnd);
 }
 function myBar() {
   if (!ME || !S.ready) return "";
   const uses = myUses(); if (!uses.length) return "";
   const t = ymd(today());
-  const next = S.reservations.filter(r => r.who === ME && !r.returnedAt && r.from > t && byId(r.vehicleId) && !byId(r.vehicleId).retired)
-    .sort((a, b) => (a.from > b.from ? 1 : a.from < b.from ? -1 : 0))[0];
+  const next = S.reservations.filter(r => r.who === ME && !r.returnedAt && !resStarted(r) && byId(r.vehicleId) && !byId(r.vehicleId).retired).sort(byStart)[0];
   return `<div class="mybar">${uses.map(r => {
     const v = byId(r.vehicleId), over = r.to < t;
     return `<div class="myuse${over ? " over" : ""}">
       <div class="mu-head">${over ? "⚠ 返却予定を過ぎています" : "あなたが使用中の車"}</div>
-      <div class="mu-body"><div class="mu-info"><b>${esc(v.kind)}</b><span class="mu-plate">${plateText(v)}</span><span class="mu-to">${dayLabel(r.to)}まで</span></div>
+      <div class="mu-body"><div class="mu-info"><b>${esc(v.kind)}</b><span class="mu-plate">${plateText(v)}</span><span class="mu-to">${endText(r, dayLabel)}まで</span></div>
         <button class="mu-btn" data-act="myReturn" data-id="${v.id}" data-val="${r.id}">返却する</button></div>${checkDue(v) ? checkAsk(v) : ""}</div>`;
   }).join("")}${next ? `<div class="mynext-row"><button class="mynext" data-act="detail" data-id="${next.vehicleId}">次の予約：${rangeText(next)} ${esc(byId(next.vehicleId).kind)}<span>›</span></button>${canCancel(next) ? `<button class="mu-cancel" data-act="cancelRes" data-id="${next.id}">取り消す</button>` : ""}</div>` : ""}</div>`;
 }
@@ -1311,7 +1407,7 @@ function renderPc() {
           return `<tr class="vrow ${g}${over ? " over" : ""}" data-act="edit" data-id="${v.id}" title="押すと修正できます">
         <td class="st"><span class="dot ${g}"></span>${LABEL[g]}${over ? '<div><span class="tag overdue">返却待ち</span></div>' : ""}</td>
         <td>${thumbHtml(v, false, true)}</td><td>${plateHtml(v, true)}</td><td class="kind">${esc(v.kind)}${vehicleTags(v)}</td>
-        <td>${use ? esc(use.who) : "—"}</td><td>${use ? `${esc(use.site)}<div class="s${over ? " overdue-s" : ""}" style="font-size:12px">${fmt(use.from)}〜${fmt(use.to)}${over ? "（返却予定を過ぎています）" : ""}</div>` : insp ? `車検<div class="s" style="font-size:12px">${inspText(v.inspection)}</div>` : (g === "fix" && fixRepair(v) && fixRepair(v).shop ? `<div class="s" style="font-size:12px">${shopText(fixRepair(v))}</div>` : "—")}</td>
+        <td>${use ? esc(use.who) : "—"}</td><td>${use ? `${esc(use.site)}<div class="s${over ? " overdue-s" : ""}" style="font-size:12px">${spanText(use)}${over ? "（返却予定を過ぎています）" : ""}</div>` : insp ? `車検<div class="s" style="font-size:12px">${inspText(v.inspection)}</div>` : (g === "fix" && fixRepair(v) && fixRepair(v).shop ? `<div class="s" style="font-size:12px">${shopText(fixRepair(v))}</div>` : "—")}</td>
         <td>${use || insp ? "—" : esc(lotOf(v))}</td><td>${shakenDays(v, ' style="font-size:13px"')}</td></tr>`;
         }).join(""));
       }).join("")}
@@ -1496,9 +1592,7 @@ function shakenPanel() {
 }
 // PC: この先の予約（今日より後、日付順）
 function futurePanel() {
-  const t = ymd(today());
-  const list = S.reservations.filter(r => !r.returnedAt && r.from > t && byId(r.vehicleId) && !byId(r.vehicleId).retired && !byId(r.vehicleId).hidden)
-    .sort((a, b) => (a.from > b.from ? 1 : a.from < b.from ? -1 : 0));
+  const list = S.reservations.filter(r => !r.returnedAt && !resStarted(r) && byId(r.vehicleId) && !byId(r.vehicleId).retired && !byId(r.vehicleId).hidden).sort(byStart);
   const f = foldList("future", list, "件");
   return `<div class="panel"><h2>この先の予約 <span class="tag plain">${list.length}件</span></h2>
     ${f.shown.map(r => { const v = byId(r.vehicleId); return `<div class="li"><div class="days" style="background:var(--bg);color:var(--ink)">${rangeText(r)}</div><div class="grow"><div class="t">${esc(v.kind)}</div><div class="s">${esc(r.who)}さん　${esc(r.site)}</div></div><button class="btn ghost small" data-act="cancelRes" data-id="${r.id}">取り消す</button></div>`; }).join("") + f.more || `<div class="empty">予約はありません</div>`}
@@ -2896,16 +2990,18 @@ document.addEventListener("click", e => {
     case "pickWho": form.who = val; form.picking = false; form.err = ""; render(); break;
     case "reserve": { const v = byId(id); if (v) doReserve(v); break; }
     case "rcDay": pickRange(val); break;
-    case "rcClear": if (!form.busy) { form.s = form.e = null; form.days = []; form.rmsg = ""; form.err = ""; render(); } break;
+    case "rcHalf": pickHalf(val[0], val.slice(1)); break; // 午前・午後
+    case "rcClear": if (!form.busy) { form.s = form.e = form.h1 = form.h2 = null; form.auto = false; form.days = []; form.rmsg = ""; form.err = ""; render(); } break;
     // 続けて／飛び飛び を切り替えたら、選んでいた日はいったん消す
-    case "rcMode": if (!form.busy && (val === "multi") !== multi()) { form.mode = val; form.s = form.e = null; form.days = []; form.rmsg = ""; form.err = ""; render(); } break;
+    case "rcMode": if (!form.busy && (val === "multi") !== multi()) { form.mode = val; form.s = form.e = form.h1 = form.h2 = null; form.auto = false; form.days = []; form.rmsg = ""; form.err = ""; render(); } break;
     case "pcPage": if (val === "cars") { setTab("cars"); break; } pcUi.page = val; savePcUi(); render(); break;
     case "akiType": akiUi.type = val; if (!MINNA) lsSet("yonden_aki_type", val); render(); break;
     case "akiBlk": akiShowBlock(akiList[Number(val)]); break;
     case "akiCell": { const r = el.getBoundingClientRect(), i = Math.floor((e.clientX - r.left) / (r.width / AKI_DAYS)); if (i >= 0 && i < AKI_DAYS) akiShowCell(id, i); break; }
     case "akiCar": akiShowCar(id); break;
     case "detDay": detPickDay(id, val); break; // 車の詳しい画面のカレンダー：空いている日
-    case "detRes": { const r = S.reservations.find(x => x.id === val); if (r) akiShowBlock({ k: "use", r, late: isOverdue(r) }); break; }
+    case "detRes": { const r = S.reservations.find(x => x.id === val); if (r && el.dataset.day) detShowHalf(r.vehicleId, el.dataset.day); else if (r) akiShowBlock({ k: "use", r, late: isOverdue(r) }); break; }
+    case "halfReserve": hideSheet(); openReserve(id, val, { name: "detail", id }); break;
     case "akiClose": closeSheet(); break;
     case "akiReserve": hideSheet(); openReserve(id, val); break;
     case "akiDetail": hideSheet(); detMonth = 0; go({ name: "detail", id }); break;
@@ -3074,8 +3170,8 @@ if (isIOS && isStandalone()) {
   }, { passive: true });
 }
 // 日付が変わったら表示（使用中／空き）を更新
-let shownDay = ymd(today());
-setInterval(() => { if (ymd(today()) !== shownDay) { shownDay = ymd(today()); render(); } }, 60000);
+let shownDay = ymd(today()) + nowHalf();
+setInterval(() => { const k = ymd(today()) + nowHalf(); if (k !== shownDay) { shownDay = k; render(); } }, 60000); // 日付が変わったとき・昼の12時に描き直す
 
 /* ---------- Firestore と同期（どの端末で変えても、すぐ全員に反映） ---------- */
 function onErr(e) {
