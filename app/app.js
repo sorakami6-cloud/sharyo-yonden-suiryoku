@@ -38,7 +38,7 @@ const db = initializeFirestore(fbApp, { localCache: MEM ? memoryLocalCache() : p
 const storage = getStorage(fbApp);
 
 /* ---------- 定数 ---------- */
-const APP_VERSION = "39"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
+const APP_VERSION = "40"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
 const TYPES = ["トラック", "バン", "普通車"];
 const SHOP_NAME = COMPANY.shopName || "整備工場"; // 整備工場の名前。専用ページは shop/
 // 見本か。見本では、サンプルの車も空き表・整備工場の画面に出す（会社用では出さない）
@@ -238,7 +238,7 @@ const byShaken = list => [...list].sort((a, b) => (a.shakenDate > b.shakenDate ?
 function shakenText(v) { const d = daysTo(v.shakenDate); return d < 0 ? `${-d}日 超過` : (d === 0 ? "今日" : `あと ${d}日`); }
 function bandExtra(v, st, use) {
   if (st === "insp") return `<span class="period">${inspText(v.inspection)}</span>`;
-  if (use && isOverdue(use)) return `<span class="period">返却予定を過ぎています</span>`;
+  if (use && isOverdue(use)) return `<span class="period">${endText(use)}まで</span>`;
   if (use) return `<span class="period">${spanText(use)}</span>`;
   const next = nextRes(v);
   if (st !== "fix" && next) return `<span class="period"><small>次の予約</small>${oneHalf(next) ? startText(next) : `${startText(next)}〜`}</span>`;
@@ -638,8 +638,9 @@ function akiHtml(pc) {
       // 午前だけ・午後だけ：1日のマスの左半分・右半分に、名前をたてに書く。続けての予約は、始まり・終わりを半分だけ短くする（版35）
       const hv = b.k === "use" && !b.late ? oneHalf(b.r) : "";
       const hc = hv ? ` hv ${hv}${main.length > 4 ? " lg" : ""}` : b.k !== "use" ? "" : `${b.r.fromHalf === "pm" && s >= 0 ? " from-pm" : ""}${b.r.toHalf === "am" && !b.late && e < N ? " to-am" : ""}`;
-      const sub = pc && !hv ? (b.k === "use" ? b.r.site : b.k === "fix" && b.rep.shop ? `${b.rep.shop.shop || SHOP_NAME}預かり` : "") : "";
-      t += `<button class="a-blk ${b.k}${b.late ? " late" : ""}${s < 0 ? " cont-l" : ""}${e >= N ? " cont-r" : ""}${hc}"${hv ? ` aria-label="${HALF[hv]} ${esc(main)}さん"` : ""} style="grid-column:${Math.max(s, 0) + 1} / ${Math.min(e, N - 1) + 2}" data-act="akiBlk" data-val="${ix}"><span>${b.late ? `<i class="lt">遅れ</i>` : ""}${esc(main)}</span>${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
+      const one = !hv && !b.late && Math.min(e, N - 1) - Math.max(s, 0) + 1 - (hc.includes("from-pm") ? 0.5 : 0) - (hc.includes("to-am") ? 0.5 : 0) <= 1; // 1日分の長さまで：せまいので、名前だけを折り返して全部見せる
+      const sub = pc && !hv && !one ? (b.k === "use" ? b.r.site : b.k === "fix" && b.rep.shop ? `${b.rep.shop.shop || SHOP_NAME}預かり` : "") : "";
+      t += `<button class="a-blk ${b.k}${b.late ? " late" : ""}${s < 0 ? " cont-l" : ""}${e >= N ? " cont-r" : ""}${hc}${one ? " one" : ""}"${hv ? ` aria-label="${HALF[hv]} ${esc(main)}さん"` : ""} style="grid-column:${Math.max(s, 0) + 1} / ${Math.min(e, N - 1) + 2}" data-act="akiBlk" data-val="${ix}"><span>${b.late ? `<i class="lt">遅れ</i>` : ""}${esc(main)}</span>${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
     });
     tracks.push(t + `</div>`);
   });
@@ -993,7 +994,7 @@ function sitePicker() {
     return `<button type="button" class="${on ? "on" : ""}" data-act="siteTap" data-val="${esc(s.n)}" aria-pressed="${on}">${on ? `<i aria-hidden="true">✓</i>` : s.k ? `<small aria-hidden="true">${esc(s.k)}</small>` : ""}<span>${esc(s.n)}</span></button>`;
   }).join("")}</div>` : ""}${last ? `<div class="st-free"><input name="siteOther" id="siteOther" placeholder="ここにない現場は、名前を入力" maxlength="${SITE_LEN}" value="${esc(form.siteOther || "")}" autocomplete="off" aria-label="ここにない現場の名前"><button type="button" data-act="siteAdd">追加</button></div>` : ""}</div>`;
   const note = sel.length ? "ほかにも行くときは、続けて押してください" : one ? "" : "右のボタンを押すと、現場が出ます";
-  return `<div class="st">${box}${tabs}${list}${note ? `<p class="${sel.length ? "" : "first"}">${note}</p>` : ""}</div>`;
+  return `<div class="site-pick">${box}${tabs}${list}${note ? `<p class="${sel.length ? "" : "first"}">${note}</p>` : ""}</div>`;
 }
 // 現場を足す・消す。長くなりすぎるとき（100文字まで）は足さない
 function siteToggle(n) {
@@ -1462,7 +1463,7 @@ function renderPc() {
           return `<tr class="vrow ${g}${over ? " over" : ""}" data-act="edit" data-id="${v.id}" title="押すと修正できます">
         <td class="st"><span class="dot ${g}"></span>${LABEL[g]}${over ? '<div><span class="tag overdue">返却待ち</span></div>' : ""}</td>
         <td>${thumbHtml(v, false, true)}</td><td>${plateHtml(v, true)}</td><td class="kind">${esc(v.kind)}${vehicleTags(v)}</td>
-        <td>${use ? esc(use.who) : "—"}</td><td>${use ? `${esc(use.site)}<div class="s${over ? " overdue-s" : ""}" style="font-size:12px">${spanText(use)}${over ? "（返却予定を過ぎています）" : ""}</div>` : insp ? `車検<div class="s" style="font-size:12px">${inspText(v.inspection)}</div>` : (g === "fix" && fixRepair(v) && fixRepair(v).shop ? `<div class="s" style="font-size:12px">${shopText(fixRepair(v))}</div>` : "—")}</td>
+        <td>${use ? esc(use.who) : "—"}</td><td class="site">${use ? `${esc(use.site)}<div class="s${over ? " overdue-s" : ""}" style="font-size:12px">${spanText(use)}${over ? "（返却予定を過ぎています）" : ""}</div>` : insp ? `車検<div class="s" style="font-size:12px">${inspText(v.inspection)}</div>` : (g === "fix" && fixRepair(v) && fixRepair(v).shop ? `<div class="s" style="font-size:12px">${shopText(fixRepair(v))}</div>` : "—")}</td>
         <td>${use || insp ? "—" : esc(lotOf(v))}</td><td>${shakenDays(v, ' style="font-size:13px"')}</td></tr>`;
         }).join(""));
       }).join("")}
@@ -1650,7 +1651,7 @@ function futurePanel() {
   const list = S.reservations.filter(r => !r.returnedAt && !resStarted(r) && byId(r.vehicleId) && !byId(r.vehicleId).retired && !byId(r.vehicleId).hidden).sort(byStart);
   const f = foldList("future", list, "件");
   return `<div class="panel"><h2>この先の予約 <span class="tag plain">${list.length}件</span></h2>
-    ${f.shown.map(r => { const v = byId(r.vehicleId); return `<div class="li"><div class="days" style="background:var(--bg);color:var(--ink)">${rangeText(r)}</div><div class="grow"><div class="t">${esc(v.kind)}</div><div class="s">${esc(r.who)}さん　${esc(r.site)}</div></div><button class="btn ghost small" data-act="cancelRes" data-id="${r.id}">取り消す</button></div>`; }).join("") + f.more || `<div class="empty">予約はありません</div>`}
+    ${f.shown.map(r => { const v = byId(r.vehicleId); return `<div class="li"><div class="grow"><div class="days fu">${rangeText(r)}</div><div class="t">${esc(v.kind)}</div><div class="s">${esc(r.who)}さん　${esc(r.site)}</div></div><button class="btn ghost small" data-act="cancelRes" data-id="${r.id}">取り消す</button></div>`; }).join("") + f.more || `<div class="empty">予約はありません</div>`}
   </div>`;
 }
 
