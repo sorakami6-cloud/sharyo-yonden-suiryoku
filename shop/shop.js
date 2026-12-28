@@ -24,13 +24,14 @@ try {
   throw e;
 }
 const {
-  initializeApp, getAuth, signInAnonymously, onAuthStateChanged,
-  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  initializeApp, getAuth, signInAnonymously, signOut, onAuthStateChanged,
+  initializeFirestore, memoryLocalCache, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, query, where, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp,
 } = fb;
 const fbApp = initializeApp(firebaseConfig);
 const auth = getAuth(fbApp);
-const db = initializeFirestore(fbApp, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+const MEM_KEY = "yonden_mem", MEM = (() => { try { return sessionStorage.getItem(MEM_KEY) === "1"; } catch (e) { return false; } })(); // 開き直し（reopen）のあとだけ、端末の保存を使わない
+const db = initializeFirestore(fbApp, { localCache: MEM ? memoryLocalCache() : persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 
 /* ---------- helpers ---------- */
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -362,6 +363,7 @@ document.addEventListener("click", e => {
   switch (act) {
     case "tab": S.tab = val; render(); scrollTo(0, 0); break;
     case "name": nameSheet(); break;
+    case "reopen": reopen(); break;
     case "pushOn": enablePush(); break;
     case "takeFix": { const r = S.repairs.find(x => x.id === id); if (r) takeFix(r); break; }
     case "doneFix": { const r = S.repairs.find(x => x.id === id); if (r) doneFix(r); break; }
@@ -384,19 +386,79 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("veil")
 
 /* ---------- Firestore と同期（社員用アプリと同じデータ） ---------- */
 const snapList = snap => snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
-function onErr(e) { console.error(e); $("main").innerHTML = `<div class="empty">データを読み込めませんでした。電波のよい所でもう一度開いてください</div>`; }
+function onErr(e) { $("main").innerHTML = `<div class="empty">データにつながりません。つなぎ直しています…（${esc(e.code || "")}）<br><button type="button" data-act="reopen" style="margin-top:14px;min-height:48px;padding:0 24px;border:0;border-radius:999px;background:#2C4966;color:#fff;font:inherit;font-weight:700">もう一度つなぐ</button></div>`; }
+/* ---------- つなぎ直し（版39） ----------
+   Firestore は、ログインが切れたまま読みに行くと「権限がない」と断り、その読み取りは止まったままになる
+   （長く休んだ端末、アプリを2つ開いたとき、端末の保存が消えたときなど）。そこで、断られたらログインを確かめて、もう一度つなぐ。
+   3回つづけてだめなときだけ画面に出す。5回つづけてだめなら、端末の保存を使わない形で1度だけ開き直す（ほかの画面のログイン切れにまきこまれないように） */
+const DEAD_LOGIN = ["auth/user-token-expired", "auth/invalid-user-token", "auth/user-not-found", "auth/user-disabled"];
+const isAuthErr = e => e.code === "permission-denied" || e.code === "unauthenticated";
+let authJob = null;
+function relogin() {
+  if (!authJob) authJob = (async () => {
+    if (auth.currentUser) {
+      try { await auth.currentUser.getIdToken(true); }
+      catch (e) { if (!DEAD_LOGIN.includes(e.code)) throw e; if (auth.currentUser) await signOut(auth); }
+    }
+    if (!auth.currentUser) await signInAnonymously(auth);
+  })().finally(() => { authJob = null; });
+  return authJob;
+}
+const lost = new Map(), down = new Set(); // lost：切れている読み取り → いますぐつなぎ直す。down：そのうち、ないと困るもの
+const kickLost = () => [...lost.values()].forEach(f => f());
+function reopen() { // 端末の保存を使わずに開き直す
+  try { sessionStorage.setItem(MEM_KEY, "1"); } catch (e) { /* 覚えられなくても開き直す */ }
+  location.reload();
+}
+// onSnapshot のかわり。soft：なくても画面は使えるもの（つなぎ直しをゆっくりにし、開き直しはしない）
+function listen(key, ref, next, fail, soft) {
+  let n = 0, seen = null;
+  const go = () => onSnapshot(ref, { includeMetadataChanges: true }, s => {
+    if (!s.metadata.fromCache) { n = 0; lost.delete(key); if (down.delete(key) && !down.size) S.error = ""; }
+    // つながり方だけが変わったお知らせでは、画面を描き直さない（ただし、エラーを消すときは描く）
+    const mark = s.docChanges ? null : JSON.stringify(s.data() || null);
+    const same = seen && !seen.err && (s.docChanges ? !s.docChanges().length : mark === seen.mark);
+    seen = { mark, err: n >= 3 };
+    if (!same) next(s);
+  }, e => {
+    console.error(key, e);
+    n++; if (!soft) down.add(key);
+    if (n >= 3) { if (seen) seen.err = true; fail(e); }
+    if (n === 5 && !soft && !MEM && isAuthErr(e) && $("veil").hidden) { reopen(); return; }
+    let timer = 0, busy = false;
+    const again = () => {
+      if (busy) return; busy = true; clearTimeout(timer);
+      (isAuthErr(e) ? relogin() : Promise.resolve()).catch(x => console.warn(x)).then(go);
+    };
+    lost.set(key, again);
+    timer = setTimeout(again, [500, 2000, 5000, 15000][n - 1] || (soft ? 300000 : 30000));
+  });
+  go();
+}
+addEventListener("online", kickLost);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) kickLost(); });
 let started = false;
 function startSync() {
   if (started) return; started = true;
   const done = k => { S.loaded.add(k); refresh(); };
-  onSnapshot(collection(db, "vehicles"), s => { S.vehicles = snapList(s); done("v"); }, onErr);
-  onSnapshot(collection(db, "repairs"), s => { S.repairs = snapList(s); done("p"); }, onErr);
-  onSnapshot(query(collection(db, "reservations"), where("returnedAt", "==", null)), s => { S.reservations = snapList(s).filter(r => !r.canceled); done("r"); }, onErr);
-  onSnapshot(doc(db, "settings", "app"), d => { S.settings = { lots: [], shakenAlertDays: 30, ...(d.data() || {}) }; done("s"); }, onErr);
+  listen("vehicles", collection(db, "vehicles"), s => { S.vehicles = snapList(s); done("v"); }, onErr);
+  listen("repairs", collection(db, "repairs"), s => { S.repairs = snapList(s); done("p"); }, onErr);
+  listen("reservations", query(collection(db, "reservations"), where("returnedAt", "==", null)), s => { S.reservations = snapList(s).filter(r => !r.canceled); done("r"); }, onErr);
+  listen("settings", doc(db, "settings", "app"), d => { S.settings = { lots: [], shakenAlertDays: 30, ...(d.data() || {}) }; done("s"); }, onErr);
   if (ME && pushState() === "on") saveToken().catch(e => console.warn(e)); // 開くたびに通知の端末を保存し直す
 }
 
 render();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(e => console.warn(e));
-onAuthStateChanged(auth, user => { if (user) startSync(); });
-signInAnonymously(auth).catch(e => { console.error(e); $("main").innerHTML = `<div class="empty">接続できませんでした。電波のよい所でもう一度開いてください</div>`; });
+let everIn = false;
+onAuthStateChanged(auth, user => {
+  if (user) { everIn = true; startSync(); }
+  else if (everIn) relogin().catch(e => console.warn(e)); // 使っている途中でログインが切れたら、すぐ入り直す
+});
+function firstLogin(wait = 3000) {
+  signInAnonymously(auth).catch(e => {
+    console.error(e); $("main").innerHTML = `<div class="empty">接続できませんでした。電波のよい所で、このままお待ちください</div>`;
+    setTimeout(() => firstLogin(Math.min(wait * 2, 30000)), wait);
+  });
+}
+firstLogin();
