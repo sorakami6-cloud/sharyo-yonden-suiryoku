@@ -752,6 +752,37 @@ input[type="search"]::-webkit-search-decoration{-webkit-appearance:none}
 .rc-msg{margin:0;font-size:14px;font-weight:700;color:var(--fix-t);overflow-wrap:anywhere}
 .rc-cal{background:var(--paper);border:1.5px solid var(--line);border-radius:12px;padding:12px 8px}
 .rc-cal h3{font-size:16px;margin:0 0 8px 6px}
+/* 行く現場（版38）：左に選んだ現場、右に発注元のボタン、下に現場のボタン */
+.st{display:grid;gap:8px}
+.st-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:56px;padding:7px 12px;border:1.5px solid var(--line-strong);border-radius:12px;background:var(--paper);font-size:16px;color:var(--mute);min-width:0}
+.st-box.has{border:2px solid var(--free);padding:6px}
+.st-box button{display:flex;align-items:center;gap:8px;min-height:42px;padding:4px 6px 4px 12px;border:0;border-radius:9px;background:var(--free);color:#fff;font-size:16px;font-weight:700;text-align:left;overflow-wrap:anywhere}
+.st-box i,.st-grid i{font-style:normal} .st-box i{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;background:rgba(255,255,255,.25);font-size:15px;line-height:1}
+.st-tabs{align-self:start;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.st-tabs button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:56px;padding:4px 8px;border:1.5px solid var(--steel-t);border-radius:12px;background:var(--paper);color:var(--steel-t);font-size:15px;font-weight:700;line-height:1.25;word-break:keep-all;overflow-wrap:anywhere}
+.st-tabs button.on{background:var(--steel-t);color:var(--steel-t-ink)}
+.st-tabs b{flex:none;min-width:22px;height:22px;padding:0 5px;border-radius:11px;background:var(--free);color:#fff;font-size:13px;line-height:22px;text-align:center}
+.st-list{display:grid;gap:10px;padding:10px;border-radius:12px;background:var(--bg)}
+.st-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px}
+.st-grid button{display:flex;align-items:center;gap:7px;min-height:52px;padding:4px 10px;border:1.5px solid var(--line-strong);border-radius:10px;background:var(--paper);color:var(--ink);font-size:15px;font-weight:700;line-height:1.25;text-align:left}
+.st-grid small,.st-grid i{flex:none;width:1.3em;text-align:center;font-size:12px;font-weight:500;color:var(--mute)} .st-grid i{color:#fff;font-size:15px;width:1.04em}
+.st-grid span{min-width:0;overflow-wrap:anywhere}
+.st-grid button.on{background:var(--free);border-color:var(--free);color:#fff}
+.st-free{display:flex;gap:8px} .st-free input{flex:1;min-width:0}
+.st-free button{flex:none;min-height:48px;padding:0 18px;border:1.5px solid var(--steel-t);border-radius:10px;background:var(--paper);color:var(--steel-t);font-size:15px;font-weight:700}
+.st p{margin:0;font-size:13px;color:var(--mute)}
+.st-gh{margin:12px 0 4px;font-size:14px;font-weight:700} .field > label + .st-gh{margin-top:0}
+@media (min-width:700px){
+  .st{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)} .st-list,.st p{grid-column:1/-1}
+  .st-box:only-child,.st-box:has(+ .st-list){grid-column:1/-1}
+  .st-grid{grid-template-columns:repeat(auto-fill,minmax(164px,1fr))}
+}
+@media (max-width:699px){
+  .st p.first{display:none}
+  .st-tabs button{position:relative;padding:4px} .st-tabs b{position:absolute;top:-7px;right:-3px;box-shadow:0 0 0 2px var(--paper)}
+  .st-tabs{margin-top:3px}
+}
+@media (max-width:359px){ .st-list{padding:8px} .st-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px} .st-grid button{padding:4px 6px;gap:4px;font-size:14px} .st-tabs button{font-size:14px} } /* スマホはボタンが下にあるので、この案内は出さない */
 /* 小さな「前へ・次へ」（版37） */
 .pgr{display:flex;align-items:center;justify-content:center;gap:12px}
 .pgr span{font-size:14px;font-weight:700;color:var(--mute);white-space:nowrap;min-width:92px;text-align:center}

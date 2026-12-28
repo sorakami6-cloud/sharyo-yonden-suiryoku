@@ -36,7 +36,7 @@ const db = initializeFirestore(fbApp, { localCache: persistentLocalCache({ tabMa
 const storage = getStorage(fbApp);
 
 /* ---------- 定数 ---------- */
-const APP_VERSION = "37"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
+const APP_VERSION = "38"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
 const TYPES = ["トラック", "バン", "普通車"];
 const SHOP_NAME = COMPANY.shopName || "整備工場"; // 整備工場の名前。専用ページは shop/
 // 見本か。見本では、サンプルの車も空き表・整備工場の画面に出す（会社用では出さない）
@@ -734,7 +734,18 @@ function akiShowCar(vid) {
 }
 
 /* ---------- 予約 ---------- */
-const SITE_OTHER = "__other";
+/* 行く現場（版38）：発注元（四国電力など）ごとに分けて出し、いくつでも選べる。
+   設定の sites（全部の現場）と siteGroups（[{ name: 発注元, sites: [{ n: 現場, k: 読みの頭文字 }] }]）から作る。
+   どの組にも入っていない現場は、最後の組（その他）に出す。siteGroups がなければ、分けずに1つにまとめる
+   予約には、選んだ現場を「・」でつないだ1つの文字で入れる（1つだけなら、今までと同じ） */
+const SITE_SEP = "・", SITE_LEN = 100;
+function siteGroups() {
+  const all = S.settings.sites || [], left = new Set(all);
+  const gs = (S.settings.siteGroups || []).filter(g => g && g.name).map(g => ({ name: g.name, sites: (g.sites || []).filter(x => x && left.delete(x.n)) }));
+  if (!gs.length) return [{ name: "", sites: all.map(n => ({ n })) }];
+  gs[gs.length - 1].sites.push(...[...left].map(n => ({ n })));
+  return gs;
+}
 const plateText = v => `${esc(v.plateArea)} ${esc(v.plateClass)} ${esc(v.plateKana)} ${esc(v.plateNum)}`;
 // 同じ車で日付が重なる予約（返却済みは除く）。返却予定を過ぎて返していない予約は今日まで（明日からは予約できる）
 const effTo = r => { const t = ymd(today()); return !r.returnedAt && r.to < t ? t : r.to; };
@@ -965,11 +976,42 @@ function renderResModal() {
 }
 const resOpen = () => (ui.view === "phone" ? ui.screen.name === "reserve" : !!ui.pcRes);
 
+// 行く現場を選ぶ所：左に選んだ現場、右に発注元のボタン。押すとその現場が下に出る。現場はもう一度押すと消える
+function sitePicker() {
+  const gs = siteGroups(), one = gs.length === 1, sel = form.sites || [], at = one ? 0 : form.siteOpen, g = gs[at], last = at === gs.length - 1;
+  const box = `<div class="st-box${sel.length ? " has" : ""}" aria-live="polite">${sel.length
+    ? sel.map((n, i) => `<button type="button" data-act="siteDel" data-val="${i}" aria-label="${esc(n)}を消す">${esc(n)}<i aria-hidden="true">×</i></button>`).join("")
+    : `<span>選んでください</span>`}</div>`;
+  const tabs = one ? "" : `<div class="st-tabs">${gs.map((x, i) => {
+    const c = x.sites.filter(s => sel.includes(s.n)).length;
+    return `<button type="button" class="${i === at ? "on" : ""}" data-act="siteGroup" data-val="${i}" aria-expanded="${i === at}"><span>${esc(x.name).replace(/県(?=.)/, "県<wbr>")}</span>${c ? `<b>${c}</b>` : ""}</button>`;
+  }).join("")}</div>`;
+  const list = !g ? "" : `<div class="st-list">${g.sites.length ? `<div class="st-grid">${g.sites.map(s => {
+    const on = sel.includes(s.n);
+    return `<button type="button" class="${on ? "on" : ""}" data-act="siteTap" data-val="${esc(s.n)}" aria-pressed="${on}">${on ? `<i aria-hidden="true">✓</i>` : s.k ? `<small aria-hidden="true">${esc(s.k)}</small>` : ""}<span>${esc(s.n)}</span></button>`;
+  }).join("")}</div>` : ""}${last ? `<div class="st-free"><input name="siteOther" id="siteOther" placeholder="ここにない現場は、名前を入力" maxlength="${SITE_LEN}" value="${esc(form.siteOther || "")}" autocomplete="off" aria-label="ここにない現場の名前"><button type="button" data-act="siteAdd">追加</button></div>` : ""}</div>`;
+  const note = sel.length ? "ほかにも行くときは、続けて押してください" : one ? "" : "右のボタンを押すと、現場が出ます";
+  return `<div class="st">${box}${tabs}${list}${note ? `<p class="${sel.length ? "" : "first"}">${note}</p>` : ""}</div>`;
+}
+// 現場を足す・消す。長くなりすぎるとき（100文字まで）は足さない
+function siteToggle(n) {
+  const a = form.sites || []; form.err = "";
+  if (a.includes(n)) form.sites = a.filter(x => x !== n);
+  else if ([...a, n].join(SITE_SEP).length > SITE_LEN) { toast("現場が多すぎて、これ以上は足せません", "err"); return; }
+  else form.sites = [...a, n];
+  render();
+}
+function siteAdd() {
+  const n = String(form.siteOther || "").trim();
+  if (!n) { const i = document.querySelector("#siteOther"); if (i) i.focus(); return; }
+  const before = (form.sites || []).length;
+  if ((form.sites || []).includes(n)) { form.siteOther = ""; render(); return; }
+  siteToggle(n);
+  if ((form.sites || []).length > before) { form.siteOther = ""; render(); }
+}
 function reserveForm(v) {
   if (form.vid !== v.id) { resetForm(); form.vid = v.id; }
   if (!ME && !form.other) { form.other = true; form.picking = true; } // PC（名前なし）は使う人を選ぶ
-  form.site = form.site || "";
-  const sites = S.settings.sites || [];
   const lic = licOf(v);
   const meBtn = ME ? `<button class="chip" style="margin-top:8px" data-act="whoMe">自分に戻す</button>` : "";
   return `<div class="sheet-title">${esc(v.kind)}</div><p class="sub">${plateText(v)}</p>
@@ -982,8 +1024,7 @@ function reserveForm(v) {
       : `<div class="picker"><input type="search" id="whoSearch" class="nsearch" placeholder="名前で探す" value="${esc(form.whoQ || "")}" autocomplete="off" aria-label="使う人を名前で探す">
           <div id="whoList">${nameChips(form.whoQ, form.who, "pickWho")}</div>
           ${meBtn}</div>`)}</div>
-  <div class="field"><label for="f-site">行く現場</label><select id="f-site" name="site"><option value="">選んでください</option>${sites.map(p => `<option value="${esc(p)}"${form.site === p ? " selected" : ""}>${esc(p)}</option>`).join("")}<option value="${SITE_OTHER}"${form.site === SITE_OTHER ? " selected" : ""}>その他（入力する）</option></select>
-    ${form.site === SITE_OTHER ? `<input name="siteOther" style="margin-top:8px" placeholder="現場の名前を入力" maxlength="100" value="${esc(form.siteOther || "")}" aria-label="現場の名前">` : ""}</div>
+  <div class="field"><label>行く現場</label>${sitePicker()}</div>
   ${form.err ? `<p class="ferr">${esc(form.err)}</p>` : ""}
   <div class="actions"><button class="btn primary big" data-act="reserve" data-id="${v.id}"${form.busy ? " disabled" : ""}>${form.busy ? "予約しています…" : "予約する"}</button></div>`;
 }
@@ -993,13 +1034,15 @@ async function doReserve(v) {
   if (!canReserve(v)) { form.err = `この車は${v.owner}さん専用です`; render(); return; }
   const t = ymd(today());
   const who = form.other ? (form.picking ? "" : (form.who || "")) : ME;
-  const site = form.site === SITE_OTHER ? String(form.siteOther || "").trim() : form.site;
+  // 入力したまま「追加」を押していない現場も、いっしょに入れる
+  const site = [...new Set([...(form.sites || []), String(form.siteOther || "").trim()].filter(Boolean))].join(SITE_SEP);
   const ranges = formRanges(busySlots(v));
   let err = "";
   if (!ranges.length) err = multi() ? "使う日を選んでください" : "借りる日を選んでください";
   else if (ranges[0].from < t) err = "過ぎた日は予約できません";
   else if (nowHalf() === "pm" && ranges.some(g => g.from === t && oneHalf(g) === "am")) err = "今日の午前は、もう過ぎています";
   else if (!who || !site) err = "使う人と現場を選んでください";
+  else if (site.length > SITE_LEN) err = "現場が多すぎます。いくつか減らしてください";
   else if (ranges.some(g => inspClash(v, g.from, g.to))) err = inspMsg(v);
   else if (ranges.some(g => repairClash(v, g.from, g.to))) err = "この車は修理中です。その日は予約できません";
   else { for (const g of ranges) { const c = findClash(S.reservations, v.id, g); if (c) { err = clashMsg(c); break; } } }
@@ -1722,12 +1765,13 @@ function closeModal() {
 /* ---------- 設定（PCのみ） ---------- */
 const LOT_MAX = 5; // 駐車場は5ヶ所まで（空欄は使わない）
 // 設定の「現場リスト」「駐車場」の1行（名前の欄と × ）。駐車場は前の名前も持っておく（名前を変えたら車の置き場所も直すため）
-const itemRow = (kind, name) => `<div class="irow"><input name="${kind}" value="${esc(name)}" maxlength="${kind === "lot" ? 30 : 100}" autocomplete="off" aria-label="${kind === "lot" ? "駐車場" : "現場"}の名前">${kind === "lot" ? `<input type="hidden" name="lotOld" value="${esc(name)}">` : ""}<button type="button" class="x" data-act="itemDel" aria-label="消す">×</button></div>`;
-function itemAdd(kind) {
-  const inp = $(`${kind}-new`), box = $(`${kind}-list`), name = inp.value.trim();
+const itemRow = (kind, name, kana) => `<div class="irow"><input name="${kind}" value="${esc(name)}"${kana ? ` data-k="${esc(kana)}"` : ""} maxlength="${kind === "lot" ? 30 : 100}" autocomplete="off" aria-label="${kind === "lot" ? "駐車場" : "現場"}の名前">${kind === "lot" ? `<input type="hidden" name="lotOld" value="${esc(name)}">` : ""}<button type="button" class="x" data-act="itemDel" aria-label="消す">×</button></div>`;
+function itemAdd(id) { // id は「lot」か「site0」「site1」…（現場は発注元の組ごと）
+  const kind = id === "lot" ? "lot" : "site";
+  const inp = $(`${id}-new`), box = $(`${id}-list`), name = inp.value.trim();
   const showErr = t => { const e = $("ferr"); e.textContent = t; e.hidden = false; e.scrollIntoView({ block: "nearest" }); };
   if (!name) { inp.focus(); return; }
-  const have = [...box.querySelectorAll(`input[name="${kind}"]`)].map(x => x.value.trim());
+  const have = [...box.closest("form").querySelectorAll(`input[name="${kind}"]`)].map(x => x.value.trim());
   if (have.includes(name)) return showErr(`「${name}」はもうあります`);
   if (kind === "lot" && have.filter(Boolean).length >= LOT_MAX) return showErr(`駐車場は${LOT_MAX}ヶ所までです`);
   box.insertAdjacentHTML("beforeend", itemRow(kind, name).replace(/<input type="hidden" name="lotOld" value="[^"]*">/, `<input type="hidden" name="lotOld" value="">`));
@@ -1770,9 +1814,10 @@ function openSettings() {
           <button type="button" class="btn ghost small" data-act="memAdd">＋ 1人追加</button>
         </div></div>
       <div class="field"><label>現場リスト</label>
-        <div class="ilist" id="site-list">${(st.sites || []).map(x => itemRow("site", x)).join("")}</div>
-        <div class="iadd"><input id="site-new" placeholder="新しい現場の名前" maxlength="100" autocomplete="off" aria-label="新しい現場の名前">
-          <button type="button" class="btn ghost small" data-act="itemAdd" data-val="site">＋ 新しく追加</button></div>
+${siteGroups().map((g, i) => `${g.name ? `<div class="st-gh">${esc(g.name)}</div>` : ""}
+        <div class="ilist" id="site${i}-list" data-g="${esc(g.name)}">${g.sites.map(x => itemRow("site", x.n, x.k)).join("")}</div>
+        <div class="iadd"><input id="site${i}-new" class="site-new" placeholder="新しい現場の名前" maxlength="100" autocomplete="off" aria-label="${esc(g.name)}の新しい現場の名前">
+          <button type="button" class="btn ghost small" data-act="itemAdd" data-val="site${i}">＋ 新しく追加</button></div>`).join("")}
         <div class="hint">予約の「行く現場」に出ます（リストにない現場は「その他」で入力できます）。名前はそのまま書きかえられます</div></div>
       <div class="field"><label>駐車場（${LOT_MAX}ヶ所まで）</label>
         <div class="ilist" id="lot-list">${lots.filter(Boolean).map(x => itemRow("lot", x)).join("")}</div>
@@ -1931,9 +1976,14 @@ async function importFromNippo() {
 function saveSettings(form) {
   const f = new FormData(form);
   // 「新しく追加」の欄に書いたまま保存したときも、足してから保存する
-  ["site", "lot"].forEach(k => { const n = $(`${k}-new`); if (n && n.value.trim()) itemAdd(k); });
+  [...form.querySelectorAll(".site-new, #lot-new")].forEach(n => { if (n.value.trim()) itemAdd(n.id.replace("-new", "")); });
   const all = k => [...form.querySelectorAll(`input[name="${k}"]`)].map(x => x.value.trim());
   const sites = [...new Set(all("site").filter(Boolean))].map(x => x.slice(0, 100));
+  // 現場の組（発注元）。組があるときだけ、並びと読みの頭文字もいっしょに保存する
+  const seen = new Set(), groups = [...form.querySelectorAll('[id^="site"][data-g]')].filter(b => b.dataset.g).map(b => ({
+    name: b.dataset.g,
+    sites: [...b.querySelectorAll('input[name="site"]')].map(x => ({ n: x.value.trim().slice(0, 100), k: x.dataset.k || "" })).filter(x => x.n && !seen.has(x.n) && seen.add(x.n)),
+  }));
   const slots = all("lot"), olds = all("lotOld"); // 行ごとの今の名前と、開いたときの名前（新しく足した行は空）
   const lots = slots.filter(Boolean);
   const days = Number(toHalf(String(f.get("shakenAlertDays") || "")));
@@ -1957,7 +2007,7 @@ function saveSettings(form) {
 保存しますか？`)) return;
 
   const b = writeBatch(db);
-  b.set(doc(db, "settings", "app"), { sites, lots, shakenAlertDays: days, updatedAt: serverTimestamp() }, { merge: true });
+  b.set(doc(db, "settings", "app"), { sites, ...(groups.length ? { siteGroups: groups } : {}), lots, shakenAlertDays: days, updatedAt: serverTimestamp() }, { merge: true });
   if (renames.size) {
     S.vehicles.forEach(v => {
       const up = {};
@@ -3000,6 +3050,10 @@ document.addEventListener("click", e => {
     case "pickWho": form.who = val; form.picking = false; form.err = ""; render(); break;
     case "reserve": { const v = byId(id); if (v) doReserve(v); break; }
     case "rcDay": pickRange(val); break;
+    case "siteGroup": form.siteOpen = form.siteOpen === Number(val) ? null : Number(val); render(); break; // 発注元を押すと現場が出る
+    case "siteTap": siteToggle(val); break;
+    case "siteDel": siteToggle((form.sites || [])[Number(val)]); break;
+    case "siteAdd": siteAdd(); break;
     case "rcMonth": if (!form.busy) { form.m = Math.max(0, Math.min(RC_MAX, (form.m || 0) + Number(val))); render(); } break; // カレンダーの前へ・次へ
     case "rcHalf": pickHalf(val[0], val.slice(1)); break; // 午前・午後
     case "rcClear": if (!form.busy) { form.s = form.e = form.h1 = form.h2 = null; form.auto = false; form.days = []; form.rmsg = ""; form.err = ""; render(); } break;
@@ -3089,7 +3143,8 @@ document.addEventListener("input", e => {
 document.addEventListener("keydown", e => {
   if (e.key !== "Enter") return;
   if (/^ckadd-/.test(e.target.id)) { e.preventDefault(); addCheckItem(); }
-  if (e.target.id === "site-new" || e.target.id === "lot-new") { e.preventDefault(); itemAdd(e.target.id.split("-")[0]); }
+  if (e.target.id === "siteOther") { e.preventDefault(); siteAdd(); return; }
+  if (e.target.matches(".site-new, #lot-new")) { e.preventDefault(); itemAdd(e.target.id.replace("-new", "")); }
 });
 document.addEventListener("change", e => {
   const el = e.target;
@@ -3131,13 +3186,12 @@ document.addEventListener("input", e => {
   const n = e.target.name;
   if (ui.view === "phone" && ui.screen.name === "repair" && n === "memo") rform.memo = e.target.value;
   if (ui.view === "phone" && ui.screen.name === "repair" && n === "avail") rform.avail = e.target.value;
-  if (resOpen() && inResForm(e.target) && ["who", "site", "siteOther"].includes(n)) form[n] = e.target.value;
+  if (resOpen() && inResForm(e.target) && ["who", "siteOther"].includes(n)) form[n] = e.target.value;
 });
 document.addEventListener("change", e => {
   if (!resOpen() || !inResForm(e.target)) return;
   const n = e.target.name;
-  if (form.err) { form.err = ""; if (n !== "site") render(); } // 直したら古いエラーは消す
-  if (n === "site") { form.site = e.target.value; render(); } // 「その他」なら入力欄を出す
+  if (form.err) { form.err = ""; if (n !== "siteOther") render(); } // 直したら古いエラーは消す
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Enter" && e.target.matches && e.target.matches(".li.tap, .a-name")) e.target.click();
