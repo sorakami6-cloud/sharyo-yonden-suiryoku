@@ -36,7 +36,7 @@ const db = initializeFirestore(fbApp, { localCache: persistentLocalCache({ tabMa
 const storage = getStorage(fbApp);
 
 /* ---------- 定数 ---------- */
-const APP_VERSION = "33"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
+const APP_VERSION = "34"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
 const TYPES = ["トラック", "バン", "普通車"];
 const SHOP_NAME = COMPANY.shopName || "整備工場"; // 整備工場の名前。専用ページは shop/
 // 見本か。見本では、サンプルの車も空き表・整備工場の画面に出す（会社用では出さない）
@@ -605,7 +605,7 @@ function akiHtml(pc) {
   const names = [], tracks = []; // 左の車の列・横に動く日の行（同じ順に並べる）
   cars.forEach(v => {
     if (akiUi.type === "all" && v.type !== grp) { grp = v.type; names.push(`<div class="a-gname">${esc(grp)}</div>`); tracks.push(`<div class="a-gtrack"></div>`); }
-    names.push(`<div class="a-name" data-act="akiCar" data-id="${v.id}" role="button" tabindex="0" title="${esc(v.kind)}">${pc ? `<span class="a-thumb">${thumbHtml(v)}</span>` : ""}${akiPlate(v)}</div>`);
+    names.push(`<div class="a-name" data-act="akiCar" data-id="${v.id}" role="button" tabindex="0" title="${esc(v.kind)}">${pc ? `<span class="a-thumb">${thumbHtml(v)}</span>` : ""}<span class="a-id"><span class="a-nm">${esc(v.kind)}</span>${akiPlate(v)}</span></div>`);
     let t = `<div class="a-track" data-act="akiCell" data-id="${v.id}" aria-label="${esc(v.plateKana)}${esc(v.plateNum)}：空いている日を押すと予約できます">`;
     blocks.get(v.id).forEach(b => {
       const s = di(b.from), e = di(b.to); if (e < 0 || s >= N) return;
