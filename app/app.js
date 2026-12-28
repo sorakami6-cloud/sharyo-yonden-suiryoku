@@ -21,8 +21,8 @@ try {
   throw e;
 }
 const {
-  initializeApp, getAuth, signInAnonymously, onAuthStateChanged,
-  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  initializeApp, getAuth, signInAnonymously, signOut, onAuthStateChanged,
+  initializeFirestore, memoryLocalCache, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, query, where, onSnapshot, getDocs, setDoc, updateDoc, writeBatch,
   serverTimestamp, Timestamp, runTransaction, getDocsFromServer, getDocFromServer, increment,
   deleteDoc, arrayUnion, arrayRemove, deleteField,
@@ -32,11 +32,13 @@ const { getStorage, ref: storageRef, uploadBytesResumable, getDownloadURL, delet
 const fbApp = initializeApp(firebaseConfig);
 const auth = getAuth(fbApp);
 // 電波が悪い現場でも前回の内容が見えるよう、端末にも保存しておく
-const db = initializeFirestore(fbApp, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+// （つながらないときの開き直し（reopen）のあとだけは、端末の保存を使わない）
+const MEM_KEY = "yonden_mem", MEM = (() => { try { return sessionStorage.getItem(MEM_KEY) === "1"; } catch (e) { return false; } })();
+const db = initializeFirestore(fbApp, { localCache: MEM ? memoryLocalCache() : persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 const storage = getStorage(fbApp);
 
 /* ---------- 定数 ---------- */
-const APP_VERSION = "38"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
+const APP_VERSION = "39"; // 版の番号（名前のメニューの下に出す）。app/sw.js・shop/sw.js の CACHE（yonden-app-v○○・yonden-shop-v○○）と同じ番号にする
 const TYPES = ["トラック", "バン", "普通車"];
 const SHOP_NAME = COMPANY.shopName || "整備工場"; // 整備工場の名前。専用ページは shop/
 // 見本か。見本では、サンプルの車も空き表・整備工場の画面に出す（会社用では出さない）
@@ -249,7 +251,7 @@ function useText(v, use, fix) {
   if (!use && fix && fix.shop) return shopText(fix);
   return use ? `${esc(use.who)}さん → ${esc(use.site)}` : (fix ? `修理待ち：${esc(repairText(fix))}` : `${esc(lotOf(v))} にあります`);
 }
-const errBar = () => (S.error ? `<div class="errbar">${esc(S.error)}</div>` : "");
+const errBar = () => (S.error ? `<div class="errbar"><span>${esc(S.error)}</span><button type="button" data-act="reopen">もう一度つなぐ</button></div>` : "");
 
 /* ---------- 画面の切り替え ---------- */
 function applyView() {
@@ -2292,8 +2294,8 @@ function startCheckSync() {
   const merge = () => { S.checks = new Map([...ckLive.open, ...ckLive.recent]); S.checksLoaded = true; S.checkErr = ""; refresh(); };
   const fail = e => { console.warn("点検の記録を読めません", e); S.checksLoaded = true; S.checkErr = e.code === "permission-denied" ? "点検の記録を読めません（Firebase のルールに点検の場所がまだありません）" : "点検の記録を読めませんでした"; refresh(); };
   const toMap = snap => new Map(snapList(snap).map(c => [c.id, c]));
-  onSnapshot(query(collection(db, "checks"), where("date", ">=", ckFrom())), snap => { ckLive.recent = toMap(snap); merge(); }, fail);
-  onSnapshot(query(collection(db, "checks"), where("confirmed", "==", false)), snap => { ckLive.open = toMap(snap); merge(); }, fail);
+  listen("checks1", query(collection(db, "checks"), where("date", ">=", ckFrom())), snap => { ckLive.recent = toMap(snap); merge(); }, fail, true);
+  listen("checks2", query(collection(db, "checks"), where("confirmed", "==", false)), snap => { ckLive.open = toMap(snap); merge(); }, fail, true);
 }
 
 /* ---------- スマホ：点検 ---------- */
@@ -3054,6 +3056,7 @@ document.addEventListener("click", e => {
     case "siteTap": siteToggle(val); break;
     case "siteDel": siteToggle((form.sites || [])[Number(val)]); break;
     case "siteAdd": siteAdd(); break;
+    case "reopen": reopen(); break; // もう一度つなぐ
     case "rcMonth": if (!form.busy) { form.m = Math.max(0, Math.min(RC_MAX, (form.m || 0) + Number(val))); render(); } break; // カレンダーの前へ・次へ
     case "rcHalf": pickHalf(val[0], val.slice(1)); break; // 午前・午後
     case "rcClear": if (!form.busy) { form.s = form.e = form.h1 = form.h2 = null; form.auto = false; form.days = []; form.rmsg = ""; form.err = ""; render(); } break;
@@ -3241,32 +3244,81 @@ setInterval(() => { const k = ymd(today()) + nowHalf(); if (k !== shownDay) { sh
 
 /* ---------- Firestore と同期（どの端末で変えても、すぐ全員に反映） ---------- */
 function onErr(e) {
-  console.error(e);
-  S.error = e.code === "permission-denied"
-    ? "データを読む権限がありません（Firebase のルール設定を確認してください）"
-    : "データを読み込めませんでした。電波のよい所でもう一度開いてください";
+  S.error = isAuthErr(e) // 後ろの英字は、くわしい人がしらべるための印（新しい会社では Firebase のルールの貼り忘れのこともある）
+    ? `データにつながりません。つなぎ直しています…（${e.code}）`
+    : "データを読み込めませんでした。つなぎ直しています…";
   render();
 }
+/* ---------- つなぎ直し（版39） ----------
+   Firestore は、ログインが切れたまま読みに行くと「権限がない」と断り、その読み取りは止まったままになる
+   （長く休んだ端末、アプリを2つ開いたとき、端末の保存が消えたときなど）。そこで、断られたらログインを確かめて、もう一度つなぐ。
+   3回つづけてだめなときだけ画面に出す。5回つづけてだめなら、端末の保存を使わない形で1度だけ開き直す（ほかの画面のログイン切れにまきこまれないように） */
+const DEAD_LOGIN = ["auth/user-token-expired", "auth/invalid-user-token", "auth/user-not-found", "auth/user-disabled"];
+const isAuthErr = e => e.code === "permission-denied" || e.code === "unauthenticated";
+let authJob = null;
+function relogin() {
+  if (!authJob) authJob = (async () => {
+    if (auth.currentUser) {
+      try { await auth.currentUser.getIdToken(true); }
+      catch (e) { if (!DEAD_LOGIN.includes(e.code)) throw e; if (auth.currentUser) await signOut(auth); }
+    }
+    if (!auth.currentUser) await signInAnonymously(auth);
+  })().finally(() => { authJob = null; });
+  return authJob;
+}
+const lost = new Map(), down = new Set(); // lost：切れている読み取り → いますぐつなぎ直す。down：そのうち、ないと困るもの
+const kickLost = () => [...lost.values()].forEach(f => f());
+function reopen() { // 端末の保存を使わずに開き直す
+  try { sessionStorage.setItem(MEM_KEY, "1"); } catch (e) { /* 覚えられなくても開き直す */ }
+  location.reload();
+}
+// onSnapshot のかわり。soft：なくても画面は使えるもの（つなぎ直しをゆっくりにし、開き直しはしない）
+function listen(key, ref, next, fail, soft) {
+  let n = 0, seen = null;
+  const go = () => onSnapshot(ref, { includeMetadataChanges: true }, s => {
+    if (!s.metadata.fromCache) { n = 0; lost.delete(key); if (down.delete(key) && !down.size) S.error = ""; }
+    // つながり方だけが変わったお知らせでは、画面を描き直さない（ただし、エラーを消すときは描く）
+    const mark = s.docChanges ? null : JSON.stringify(s.data() || null);
+    const same = seen && !seen.err && (s.docChanges ? !s.docChanges().length : mark === seen.mark);
+    seen = { mark, err: n >= 3 };
+    if (!same) next(s);
+  }, e => {
+    console.error(key, e);
+    n++; if (!soft) down.add(key);
+    if (n >= 3) { if (seen) seen.err = true; fail(e); }
+    if (n === 5 && !soft && !MEM && isAuthErr(e) && ui.screen.name === "list" && $("modal").hidden && !minnaBusy() && !$("mnwho")) { reopen(); return; }
+    let timer = 0, busy = false;
+    const again = () => {
+      if (busy) return; busy = true; clearTimeout(timer);
+      (isAuthErr(e) ? relogin() : Promise.resolve()).catch(x => console.warn(x)).then(go);
+    };
+    lost.set(key, again);
+    timer = setTimeout(again, [500, 2000, 5000, 15000][n - 1] || (soft ? 300000 : 30000));
+  });
+  go();
+}
+addEventListener("online", kickLost);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) kickLost(); });
 const snapList = snap => snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
 let started = false;
 function startSync() {
   if (started) return; started = true;
   const loaded = new Set();
-  const done = k => { loaded.add(k); S.ready = loaded.size >= 3; S.error = ""; refresh(); };
-  onSnapshot(collection(db, "vehicles"), snap => {
+  const done = k => { loaded.add(k); S.ready = loaded.size >= 3; if (!down.size) S.error = ""; refresh(); };
+  listen("vehicles", collection(db, "vehicles"), snap => {
     S.vehicles = snapList(snap).sort((a, b) => millis(a.createdAt) - millis(b.createdAt));
     done("v"); renderCheckCars(); // 設定の「点検」を開いていれば、車の一覧も新しく
   }, onErr);
-  onSnapshot(query(collection(db, "reservations"), where("returnedAt", "==", null)), snap => {
+  listen("reservations", query(collection(db, "reservations"), where("returnedAt", "==", null)), snap => {
     S.reservations = snapList(snap).filter(r => !r.canceled); done("r"); // 取り消した予約は使わない
   }, onErr);
-  onSnapshot(collection(db, "repairs"), snap => { S.repairs = snapList(snap); done("p"); }, onErr);
-  onSnapshot(collection(db, "members"), snap => {
+  listen("repairs", collection(db, "repairs"), snap => { S.repairs = snapList(snap); done("p"); }, onErr);
+  listen("members", collection(db, "members"), snap => {
     S.members = snapList(snap); S.membersLoaded = true;
     refresh(); renderMemberList();
     if ($("mnnames")) $("mnnames").innerHTML = whoButtons();
   }, e => { console.warn("名簿を読めません", e); S.membersLoaded = true; refresh(); });
-  onSnapshot(doc(db, "settings", "app"), d => {
+  listen("settings", doc(db, "settings", "app"), d => {
     S.settingsExists = d.exists();
     S.settings = { ...DEFAULT_SETTINGS, ...(d.data() || {}) };
     if (checkOn()) startCheckSync(); // 点検表がオンになったら、点検の記録を読み始める
@@ -3274,19 +3326,19 @@ function startSync() {
   }, onErr);
   // 通知：届ける人（PC）・本人のオフ（スマホ）・許可した端末がある人
   const nwarn = e => console.warn("通知の設定を読めません", e);
-  onSnapshot(doc(db, "settings", "notify"), d => { S.notify = d.data() || {}; S.notifyLoaded = true; refresh(); renderNotifyTable(); }, nwarn);
-  onSnapshot(collection(db, "notifyPrefs"), snap => {
+  listen("notify", doc(db, "settings", "notify"), d => { S.notify = d.data() || {}; S.notifyLoaded = true; refresh(); renderNotifyTable(); }, nwarn, true);
+  listen("notifyPrefs", collection(db, "notifyPrefs"), snap => {
     S.prefs = new Map(snap.docs.map(d => [d.get("name"), new Set(d.get("off") || [])])); refresh();
-  }, nwarn);
-  onSnapshot(collection(db, "shopUsers"), snap => {
+  }, nwarn, true);
+  listen("shopUsers", collection(db, "shopUsers"), snap => {
     S.shopUsers = [...new Set(snap.docs.map(d => d.get("name")).filter(Boolean))]; renderNotifyTable();
-  }, nwarn);
-  onSnapshot(collection(db, "pushTokens"), snap => {
+  }, nwarn, true);
+  listen("pushTokens", collection(db, "pushTokens"), snap => {
     S.tokens = snap.docs.map(d => { const t = d.get("updatedAt"); return { id: d.id, name: d.get("name"), platform: d.get("platform"), at: t && t.toMillis ? t.toMillis() : 0 }; });
     S.tokenIds = new Set(S.tokens.map(t => t.id));
     S.tokenNames = new Set(S.tokens.map(t => t.name).filter(Boolean)); renderNotifyTable();
     if (ui.view === "phone" && ui.screen.name === "notify") render();
-  }, nwarn);
+  }, nwarn, true);
   // 許可済みの端末は、開くたびにトークンを取り直して保存する。サーバーで無効として消されていたら、古い登録を捨てて取り直す
   if (ME && pushState() === "on") checkMyPush().catch(e => console.warn(e));
 }
@@ -3364,11 +3416,21 @@ if (MINNA) {
 applyView();
 // ホーム画面に追加して使えるように（PWA）
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(e => console.warn(e));
-onAuthStateChanged(auth, user => { if (user) startSync(); });
-signInAnonymously(auth).catch(e => {
-  console.error(e);
-  S.error = e.code === "auth/unauthorized-domain"
-    ? "このアドレスが Firebase に登録されていません（承認済みドメインを追加してください）"
-    : "接続できませんでした。電波のよい所でもう一度開いてください";
-  render();
+let everIn = false;
+onAuthStateChanged(auth, user => {
+  if (user) { everIn = true; startSync(); }
+  else if (everIn) relogin().catch(e => console.warn(e)); // 使っている途中でログインが切れたら、すぐ入り直す
 });
+// 最初のログイン。電波が悪くてできなければ、しばらくしてもう一度
+function firstLogin(wait = 3000) {
+  signInAnonymously(auth).then(() => { if (!down.size && S.error) { S.error = ""; render(); } }).catch(e => {
+    console.error(e);
+    const bad = e.code === "auth/unauthorized-domain";
+    S.error = bad
+      ? "このアドレスが Firebase に登録されていません（承認済みドメインを追加してください）"
+      : "接続できませんでした。電波のよい所で、このままお待ちください";
+    render();
+    if (!bad) setTimeout(() => firstLogin(Math.min(wait * 2, 30000)), wait);
+  });
+}
+firstLogin();

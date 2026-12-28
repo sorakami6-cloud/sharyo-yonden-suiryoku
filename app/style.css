@@ -211,6 +211,8 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline:3px solid v
 .loading{padding:40px 18px;color:var(--mute);text-align:center}
 .errbar{background:var(--fix-bg);color:var(--fix-t);font-weight:700;border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:14px}
 .pc .errbar{margin:0 0 16px}
+.errbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px} .errbar span{flex:1 1 200px;min-width:0}
+.errbar button{flex:none;min-height:44px;padding:0 18px;border:0;border-radius:999px;background:var(--fix-t);color:var(--paper);font:inherit;font-weight:700}
 
 /* ---- PC: 表の行を押すと修正 ---- */
 .btn.small{padding:7px 12px;font-size:13px;border-radius:9px;width:auto;min-height:36px}
